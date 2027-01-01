@@ -169,6 +169,7 @@
           <div class="section-title-row"><div><p class="eyebrow">ПОСЛЕДНИЕ ЗАПИСИ</p><h2>Лента подходов</h2></div><span class="count-pill" id="historyCount">0 ЗАПИСЕЙ</span></div>
           <div id="historyList" class="history-list"></div>
         </div>
+        <div class="panel cardio-action-panel"><div><p class="eyebrow">ДРУГАЯ АКТИВНОСТЬ</p><h2>Кардио-сессия</h2><p>Отметь отдельную кардио-тренировку для календаря и ачивок.</p></div><button class="secondary-button" id="markCardio" type="button">＋ Отметить кардио</button></div>
         <div class="panel quick-add-panel">
           <div class="quick-add-copy"><p class="eyebrow">НОВАЯ ЗАПИСЬ</p><h2>Добавить подход</h2><p>Выбери группу мышц на карте, чтобы открыть форму записи.</p></div>
           <button class="primary-button" id="goToMap">Открыть карту <span>↗</span></button>
@@ -177,6 +178,12 @@
 
       <section class="view" id="profileView" aria-labelledby="profileTitle">
         <div class="page-heading"><div><p class="eyebrow">АТЛЕТ / 03</p><h1 id="profileTitle">Профиль<span class="heading-dot">.</span></h1><p class="subheading">Сводка достижений и управление данными.</p></div><div class="profile-emblem">IR<span>+</span></div></div>
+        <section class="athlete-pass" aria-label="Абонемент атлета">
+          <div class="pass-topline"><span>IRON RANK / ATHLETE PASS</span><span class="pass-active"><i></i> ACTIVE MEMBER</span></div>
+          <div class="pass-main"><div><p class="pass-kicker">АТЛЕТ</p><strong id="passDisplayName">НОВЫЙ АТЛЕТ</strong></div><div class="pass-stamp">IR<span>+</span></div></div>
+          <div class="pass-bottom"><span id="passAgeStatus">возраст не указан</span><strong id="passWeight">Вес не указан</strong></div>
+          <div class="pass-code">LOCAL MEMBER · NO. <span id="passMemberNo">00021</span></div>
+        </section>
         <div class="panel profile-hero">
           <div class="profile-hero-top"><div><p class="eyebrow">ТВОЙ ТЕКУЩИЙ УРОВЕНЬ</p><div class="profile-rank" id="profileOverallRank">Новичок</div><div class="profile-score mono" id="profileOverallScore">0.0 / 6.0</div></div><div class="rank-medal" id="rankMedal">I</div></div>
           <div class="overall-progress-track"><div id="overallProgressFill"></div></div>
@@ -186,8 +193,28 @@
 
         <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">НЕ ПРОПУСКАЙ</p><h2>Серия тренировок 🔥</h2></div><strong class="streak-number"><span id="streakValue">0</span> дн.</strong></div><p id="streakStatus" class="streak-status">Диванный воин</p><div id="workoutCalendar" class="heat-calendar"></div></div>
         <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">ЕЖЕДНЕВНАЯ ПРИВЫЧКА</p><h2>Креатин 💧</h2></div></div><button class="primary-button creatine-button" id="creatineToday">Выпил 5г сегодня</button><div class="settings-grid"><label>Дозировка, г<input class="field-control" id="creatineDose" type="number" min="0.1" step="0.5" value="5"></label><label>Напоминание<input class="field-control" id="creatineTime" type="time" value="09:00"></label></div><label class="toggle-line"><input id="creatineEnabled" type="checkbox"> Ежедневное напоминание</label><div id="creatineReminder" class="reminder-banner" hidden>Пора закинуть креатин!</div></div>
-        <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">ТВОИ НАГРАДЫ</p><h2>Ачивки 🏆</h2></div></div><div id="achievementList" class="achievement-grid"></div></div>
-        <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">НАСТРОЙКИ АТЛЕТА</p><h2>Параметры</h2></div></div><label class="field-label" for="bodyWeight">Собственный вес тела (кг)</label><input id="bodyWeight" class="field-control mono" type="number" min="1" max="500" step="0.1" value="80"><p class="data-description">Ранги рассчитываются по отношению расчётного 1RM к массе тела. Это игровая оценка, а не медицинский норматив.</p><button class="secondary-button" id="healthConnect">Подключить Samsung Health (Инструкция / Capacitor Bridge)</button><button class="secondary-button" id="shareWorkout">Экспорт тренировки в текст</button></div>
+        <section class="panel tracker-panel achievements-panel" id="achievementSection" aria-labelledby="achievementsTitle">
+          <div class="section-title-row"><div><p class="eyebrow">ТВОИ НАГРАДЫ</p><h2 id="achievementsTitle">Коллекция ачивок 🏆</h2><p class="data-description" id="achievementProgress">0 / 0 открыто</p></div><span class="achievement-trophy">✦</span></div>
+          <label class="field-label" for="achievementFilter">Фильтр по редкости</label>
+          <select class="field-control achievement-filter" id="achievementFilter">
+            <option value="all">Все редкости</option><option value="common">Common · Обычная</option><option value="uncommon">Uncommon · Необычная</option><option value="rare">Rare · Редкая</option><option value="epic">Epic · Эпическая</option><option value="secret">Secret · Секретная</option>
+          </select>
+          <div id="achievementList" class="achievement-grid"></div>
+        </section>
+        <section class="panel tracker-panel athlete-settings" aria-labelledby="athleteSettingsTitle">
+          <div class="section-title-row"><div><p class="eyebrow">НАСТРОЙКИ АТЛЕТА</p><h2 id="athleteSettingsTitle">Данные пропуска</h2></div></div>
+          <div class="settings-grid athlete-fields">
+            <label>Имя / Ник<input id="athleteName" class="field-control" type="text" maxlength="40" autocomplete="nickname" placeholder="Например, IRONFOX"></label>
+            <label>Возраст<input id="athleteAge" class="field-control mono" type="number" min="1" max="120" step="1" inputmode="numeric" placeholder="Возраст"></label>
+          </div>
+          <p id="ageStatus" class="age-status">Укажи возраст, чтобы получить статус атлета.</p>
+          <label class="field-label" for="bodyWeight">Текущий вес тела, кг <span class="optional-label">необязательно</span></label>
+          <input id="bodyWeight" class="field-control mono" type="number" min="1" max="500" step="0.1" placeholder="Не указан">
+          <p class="data-description">Вес используется для коэффициента 1RM / масса тела. Если поле пустое, расчёт использует базовое значение 80 кг. История замеров сохраняется для ачивки набора веса.</p>
+          <div class="weight-history"><div class="weight-history-heading">ИСТОРИЯ ВЕСА</div><div id="weightHistoryList"></div></div>
+          <button class="secondary-button" id="healthConnect">Подключить Samsung Health (Инструкция / Capacitor Bridge)</button>
+          <button class="secondary-button" id="shareWorkout">Экспорт тренировки в текст</button>
+        </section>
 
         <div class="panel data-panel"><div class="section-title-row"><div><p class="eyebrow">РЕЗЕРВНАЯ КОПИЯ</p><h2>Твои данные</h2></div><span class="privacy-pill"><i></i> НА УСТРОЙСТВЕ</span></div><p class="data-description">Прогресс хранится в LocalStorage этого браузера и не отправляется на сервер. Экспортируй JSON, чтобы перенести данные на другое устройство.</p><div class="data-actions"><button class="secondary-button" id="exportData"><span class="button-icon">↓</span> Экспорт JSON</button><button class="secondary-button" id="importData"><span class="button-icon">↑</span> Импорт JSON</button><input id="importFile" type="file" accept="application/json,.json" hidden></div><p class="data-feedback" id="dataFeedback" aria-live="polite"></p></div>
         <div class="safety-note"><span class="note-icon">ⓘ</span><p>IRON RANK — игровой дневник прогресса, а не план тренировок или медицинская рекомендация. Записывай выполненные подходы; не увеличивай нагрузку ради очков.</p></div>
@@ -199,6 +226,7 @@
       <button class="nav-item" data-tab="log"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M8 4h12M8 10h12M8 16h12M4 4h.01M4 10h.01M4 16h.01"/></svg></span><span>Журнал</span></button>
       <button class="nav-item" data-tab="profile"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><span>Профиль</span></button>
     </nav>
+    <footer class="app-footer"><span id="appVersion">IRON RANK ·</span><span>LOCAL SAVE / TRAIN SMART</span></footer>
   </div>
 
   <div class="sheet-backdrop" id="sheetBackdrop" aria-hidden="true"></div>
@@ -222,6 +250,7 @@
     <div class="rankup-card"><div class="rankup-stars">✦　✧　✦</div><p class="eyebrow">МЫШЕЧНЫЙ ПРОГРЕСС</p><div class="rankup-title">RANK UP</div><div class="rankup-muscle" id="rankupMuscle">Грудь</div><div class="rankup-newrank" id="rankupNewRank">Бронза</div><div class="rankup-caption">Новый ранг разблокирован</div><button class="primary-button" id="closeRankup">Продолжить <span>→</span></button></div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="undo-toast" id="undoToast" role="status" aria-live="polite" hidden></div>
   <script src="./app.js" defer></script>
 </body>
 </html>

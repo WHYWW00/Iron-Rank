@@ -1,5 +1,13 @@
 'use strict';
 
+const APP_VERSION = 'v2.1';
+const DATA_SCHEMA_VERSION = 2;
+const APP_CONFIG = Object.freeze({
+  monsterMinRank: 5,          // Алмаз и выше
+  monsterOneRMBodyweight: 1.5, // 1RM от 1.5× веса тела
+  highVolumeTonnageKg: 10000,  // тоннаж за календарный день
+  legRestDaysForAchievement: 14
+});
 const STORAGE_KEY = 'ironrank.progress.v1';
 const RANKS = [
   { name: 'Новичок', min: 0, color: '#4B5563', glow: 'rgba(75,85,99,.25)' },
@@ -34,20 +42,75 @@ let toastTimer = null;
 let state = loadState();
 
 function emptyState() {
-  return { version: 1, createdAt: new Date().toISOString(), sets: [], profile:{bodyWeight:80}, creatine:{dose:5,reminder:'09:00',enabled:false,days:[]}, achievements:[], deletedOnce:false };
+  return {
+    version: DATA_SCHEMA_VERSION,
+    createdAt: new Date().toISOString(),
+    sets: [],
+    profile: { name: '', age: null, bodyWeight: 80, currentWeight: null, weightHistory: [] },
+    creatine: { dose: 5, reminder: '09:00', enabled: false, days: [] },
+    cardioSessions: [],
+    achievements: [],
+    achievementDates: {},
+    deletedOnce: false
+  };
+}
+function normalizeState(parsed) {
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.sets)) {
+    throw new Error('Unsupported progress structure');
+  }
+  const base = emptyState();
+  const incomingProfile = parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : {};
+  const legacyBodyWeight = Number(incomingProfile.bodyWeight);
+  const migratedCurrentWeight = Number.isFinite(Number(incomingProfile.currentWeight)) && Number(incomingProfile.currentWeight) > 0
+    ? Number(incomingProfile.currentWeight)
+    : (!('currentWeight' in incomingProfile) && Number.isFinite(legacyBodyWeight) && legacyBodyWeight > 0 && legacyBodyWeight !== 80 ? legacyBodyWeight : null);
+  let weightHistory = Array.isArray(incomingProfile.weightHistory)
+    ? incomingProfile.weightHistory.filter(x => x && Number.isFinite(Number(x.value)) && Number(x.value) > 0 && typeof x.date === 'string').map(x => ({ date: x.date, value: Number(x.value) }))
+    : [];
+  if (!weightHistory.length && migratedCurrentWeight != null) {
+    weightHistory = [{ date: parsed.createdAt || new Date().toISOString(), value: migratedCurrentWeight }];
+  }
+  const oldAchievements = Array.isArray(parsed.achievements) ? parsed.achievements.filter(x => typeof x === 'string') : [];
+  const migratedAchievements = oldAchievements;
+  const cardioSessions = Array.isArray(parsed.cardioSessions)
+    ? parsed.cardioSessions.filter(x => x && typeof x.date === 'string').map(x => ({ id: String(x.id || makeId()), date: x.date, note: String(x.note || '') }))
+    : [];
+  return {
+    ...base,
+    ...parsed,
+    version: DATA_SCHEMA_VERSION,
+    profile: {
+      ...base.profile,
+      ...incomingProfile,
+      name: String(incomingProfile.name || '').slice(0, 40),
+      age: Number.isInteger(Number(incomingProfile.age)) && Number(incomingProfile.age) > 0 ? Number(incomingProfile.age) : null,
+      bodyWeight: migratedCurrentWeight || (Number.isFinite(legacyBodyWeight) && legacyBodyWeight > 0 ? legacyBodyWeight : 80),
+      currentWeight: migratedCurrentWeight,
+      weightHistory
+    },
+    creatine: { ...base.creatine, ...(parsed.creatine || {}), days: Array.isArray(parsed.creatine?.days) ? [...new Set(parsed.creatine.days.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)))] : [] },
+    sets: parsed.sets.filter(isValidSet),
+    cardioSessions,
+    achievements: [...new Set(migratedAchievements)],
+    achievementDates: parsed.achievementDates && typeof parsed.achievementDates === 'object' ? parsed.achievementDates : {},
+    deletedOnce: Boolean(parsed.deletedOnce)
+  };
 }
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return emptyState();
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.version === 1 && Array.isArray(parsed.sets)) {
-      return { ...emptyState(), ...parsed, profile:{bodyWeight:80,...parsed.profile}, creatine:{dose:5,reminder:'09:00',enabled:false,days:[],...parsed.creatine}, sets: parsed.sets.filter(isValidSet) };
+    const normalized = normalizeState(parsed);
+    if (parsed.version !== DATA_SCHEMA_VERSION || !('cardioSessions' in parsed) || !parsed.profile?.weightHistory) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized)); }
+      catch (migrationError) { console.warn('Progress was migrated in memory but could not be rewritten:', migrationError); }
     }
+    return normalized;
   } catch (error) {
-    console.warn('Could not load local progress:', error);
+    console.warn('Could not load local progress; starting with a safe empty state:', error);
+    return emptyState();
   }
-  return emptyState();
 }
 function isValidSet(item) {
   return item && typeof item === 'object' && MUSCLES.some(m => m.id === item.muscleId) &&
@@ -65,6 +128,7 @@ function persist() {
   }
 }
 function muscleById(id) { return MUSCLES.find(m => m.id === id); }
+function bodyWeightForRanks() { return Math.max(1, Number(state.profile.currentWeight) || Number(state.profile.bodyWeight) || 80); }
 function muscleStats(id) {
  const sets=state.sets.filter(x=>x.muscleId===id), xp=sets.reduce((a,x)=>a+x.xp,0), tonnage=sets.reduce((a,x)=>a+x.tonnage,0);
  const best=Math.max(0,...sets.map(x=>x.oneRM||x.weight*(1+x.reps/30)));
@@ -74,11 +138,11 @@ function muscleStats(id) {
 const RATIO_BASE=[0,.35,.55,.8,1.05,1.35,1.7], RATIO_ISO=[0,.12,.2,.3,.42,.58,.78];
 function rankForMuscle(id) {
  const m=muscleById(id), sets=state.sets.filter(x=>x.muscleId===id); let best=0;
- sets.forEach(x=>{const ratio=(x.oneRM||x.weight*(1+x.reps/30))/Math.max(1,Number(state.profile.bodyWeight)||80); const iso=(m.exercises.find(e=>e.name===x.exercise)?.type||'base')==='iso'; const thresholds=iso?RATIO_ISO:RATIO_BASE; let r=0; thresholds.forEach((v,i)=>{if(ratio>=v)r=i;}); best=Math.max(best,r);}); return best;
+ sets.forEach(x=>{const ratio=(x.oneRM||x.weight*(1+x.reps/30))/bodyWeightForRanks(); const iso=(m.exercises.find(e=>e.name===x.exercise)?.type||'base')==='iso'; const thresholds=iso?RATIO_ISO:RATIO_BASE; let r=0; thresholds.forEach((v,i)=>{if(ratio>=v)r=i;}); best=Math.max(best,r);}); return best;
 }
 function rankForXp(xp){let i=0;for(let n=0;n<RANKS.length;n++)if(xp>=RANKS[n].min)i=n;return i;}
 function rankProgress(xp){const i=rankForXp(xp);return i===6?{index:i,percent:100,next:null,remaining:0}:{index:i,percent:Math.min(100,(xp-RANKS[i].min)/(RANKS[i+1].min-RANKS[i].min)*100),next:RANKS[i+1].min,remaining:RANKS[i+1].min-xp};}
-function muscleProgress(id){const sets=state.sets.filter(x=>x.muscleId===id);let best=0,thresholds=RATIO_BASE;sets.forEach(x=>{const iso=(muscleById(id).exercises.find(e=>e.name===x.exercise)?.type||'base')==='iso',t=iso?RATIO_ISO:RATIO_BASE,r=(x.oneRM||x.weight*(1+x.reps/30))/Math.max(1,Number(state.profile.bodyWeight)||80);if(r>=best){best=r;thresholds=t;}});const index=rankForMuscle(id);if(index===6)return {index,percent:100,remaining:0};const lo=thresholds[index],hi=thresholds[index+1];return {index,percent:Math.max(0,Math.min(100,(best-lo)/(hi-lo)*100)),remaining:Math.max(0,hi-best)};}
+function muscleProgress(id){const sets=state.sets.filter(x=>x.muscleId===id);let best=0,thresholds=RATIO_BASE;sets.forEach(x=>{const iso=(muscleById(id).exercises.find(e=>e.name===x.exercise)?.type||'base')==='iso',t=iso?RATIO_ISO:RATIO_BASE,r=(x.oneRM||x.weight*(1+x.reps/30))/bodyWeightForRanks();if(r>=best){best=r;thresholds=t;}});const index=rankForMuscle(id);if(index===6)return {index,percent:100,remaining:0};const lo=thresholds[index],hi=thresholds[index+1];return {index,percent:Math.max(0,Math.min(100,(best-lo)/(hi-lo)*100)),remaining:Math.max(0,hi-best)};}
 function overallStats() {
   const indices = MUSCLES.map(m => rankForMuscle(m.id));
   const average = indices.reduce((sum, value) => sum + value, 0) / indices.length;
@@ -173,6 +237,8 @@ function renderAll() {
   renderHistory();
   renderProfileRanks();
   renderExtras();
+  const versionNode = $('#appVersion');
+  if (versionNode) versionNode.textContent = `IRON RANK · ${APP_VERSION}`;
   if (selectedMuscleId && $('#muscleSheet').classList.contains('open')) renderSheet(selectedMuscleId);
 }
 function escapeHtml(value) {
@@ -264,7 +330,8 @@ function saveSet(event) {
   state.sets.push(set);
   if (!persist()) { state.sets.pop(); return; }
   const newRank = rankForMuscle(selectedMuscleId);
-  renderAll(); checkAchievements();
+  checkAchievements({notify:true});
+  renderAll();
   if (newRank > oldRank) {
     $('#rankupMuscle').textContent = muscleById(selectedMuscleId).name;
     $('#rankupNewRank').textContent = RANKS[newRank].name;
@@ -280,12 +347,25 @@ function makeId() {
   if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   return `set-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
+let toastQueue = [];
+let toastBusy = false;
 function showToast(message) {
+  toastQueue.push(String(message));
+  if (toastBusy) return;
   const toast = $('#toast');
-  toast.textContent = message;
-  toast.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+  const showNext = () => {
+    const next = toastQueue.shift();
+    if (!next) { toastBusy = false; toast.classList.remove('show'); return; }
+    toastBusy = true;
+    toast.textContent = next;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.classList.remove('show');
+      setTimeout(showNext, 240);
+    }, 2500);
+  };
+  showNext();
 }
 function switchTab(tab) {
   const map = { map: 'mapView', log: 'logView', profile: 'profileView' };
@@ -311,7 +391,7 @@ function switchMapSide(side) {
   });
 }
 function exportData() {
-  const payload = { app: 'IRON RANK', version: 1, exportedAt: new Date().toISOString(), progress: state };
+  const payload = { app: 'IRON RANK', appVersion: APP_VERSION, schemaVersion: DATA_SCHEMA_VERSION, exportedAt: new Date().toISOString(), progress: state };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -331,12 +411,13 @@ function importData(file) {
     try {
       const parsed = JSON.parse(String(reader.result));
       const imported = parsed.progress || parsed;
-      if (!imported || imported.version !== 1 || !Array.isArray(imported.sets)) throw new Error('Unsupported structure');
-      if (!imported.sets.every(isValidSet)) throw new Error('Invalid set data');
+      if (!imported || !Array.isArray(imported.sets) || !imported.sets.every(isValidSet)) throw new Error('Unsupported or invalid progress structure');
+      const normalized = normalizeState(imported);
       if (!window.confirm(`Импортировать ${imported.sets.length} подходов? Текущая история будет заменена.`)) return;
       const previous = state;
-      state = { ...emptyState(), ...imported, profile:{bodyWeight:80,...imported.profile}, sets: imported.sets };
+      state = normalized;
       if (!persist()) { state = previous; return; }
+      checkAchievements({notify:false});
       renderAll();
       $('#dataFeedback').textContent = `Импортировано записей: ${state.sets.length}.`;
       showToast('Прогресс успешно импортирован');
@@ -348,14 +429,235 @@ function importData(file) {
   reader.readAsText(file);
 }
 
-function dayKey(d=new Date()){return d.toLocaleDateString('en-CA');}
-function workoutDays(){return [...new Set(state.sets.map(x=>dayKey(new Date(x.date))))].sort();}
-function streakCount(){const days=workoutDays();if(!days.length)return 0;let cursor=new Date();cursor.setHours(0,0,0,0);let key=dayKey(cursor);if(!days.includes(key)){cursor.setDate(cursor.getDate()-1);key=dayKey(cursor);}let n=0,rest=0;while(rest<1){if(days.includes(key)){n++;rest=0;}else{rest++;if(rest>1)break;}cursor.setDate(cursor.getDate()-1);key=dayKey(cursor);}return n;}
-function renderExtras(){const streak=streakCount(),status=streak>=14?'Тренер сам у тебя списывает':streak>=7?'Железный киборг':streak>=5?'Машина пошла':streak>=3?'Красавчик!':streak===2?'Мда, размялся':streak===1?'Ну, слабо...':'Диванный воин';$('#streakValue').textContent=streak;$('#streakStatus').textContent=status;const days=Array.from({length:35},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(34-i));const k=dayKey(d);return `<i class="heat-day ${workoutDays().includes(k)?'done':''}" title="${k}">${workoutDays().includes(k)?'🔥':''}</i>`}).join('');$('#workoutCalendar').innerHTML=days;$('#bodyWeight').value=state.profile.bodyWeight;$('#creatineDose').value=state.creatine.dose;$('#creatineTime').value=state.creatine.reminder;$('#creatineEnabled').checked=!!state.creatine.enabled;const today=dayKey(),taken=state.creatine.days.includes(today);$('#creatineToday').textContent=taken?'✓ Выпито сегодня':`Выпил ${state.creatine.dose}г сегодня`;$('#creatineToday').classList.toggle('done',taken);$('#achievementList').innerHTML=achievementDefs().map(a=>`<div class="achievement ${state.achievements.includes(a.id)?'earned':''}"><span>${a.icon}</span><b>${a.name}</b><small>${state.achievements.includes(a.id)?'Получено':a.desc}</small></div>`).join('');}
-function achievementDefs(){const days=streakCount();return [{id:'first',icon:'🌱',name:'Подснежник',desc:'Первая тренировка',ok:state.sets.length>0},{id:'tonnage',icon:'🥞',name:'Блинный вор',desc:'Тоннаж тренировки 5 000 кг',ok:Object.values(state.sets.reduce((a,x)=>{const k=dayKey(new Date(x.date));a[k]=(a[k]||0)+x.tonnage;return a;},{})).some(v=>v>=5000)},{id:'legs',icon:'🦵',name:'Донт скип лег дей',desc:'Тренировка ног',ok:state.sets.some(x=>['quads','hamstrings'].includes(x.muscleId))},{id:'night',icon:'🌙',name:'Ночной жмот',desc:'Подход после 23:00',ok:state.sets.some(x=>new Date(x.date).getHours()>=23)},{id:'reps',icon:'♾️',name:'Самоубийца',desc:'20+ повторений',ok:state.sets.some(x=>x.reps>=20)},{id:'delete',icon:'🗑️',name:'Анти-отказ',desc:'Удалил первый подход',ok:!!state.deletedOnce},{id:'streak',icon:'🔥',name:'Железный Дуолинго',desc:'Серия 7 дней',ok:days>=7},{id:'olympia',icon:'👑',name:'Бог Олимпии',desc:'Олимпия в любой группе',ok:MUSCLES.some(m=>rankForMuscle(m.id)===6)},{id:'creatine',icon:'💧',name:'Водяной',desc:'7 дней креатина подряд',ok:creatineStreak()>=7}];}
-function checkAchievements(){const defs=achievementDefs(),old=[...state.achievements],next=defs.filter(a=>a.ok).map(a=>a.id);state.achievements=next;const unlocked=defs.find(a=>a.ok&&!old.includes(a.id));if(unlocked)showToast(`🏆 Ачивка: ${unlocked.name}`);persist();}
-function creatineStreak(){let n=0,d=new Date();for(;;){if(!state.creatine.days.includes(dayKey(d)))break;n++;d.setDate(d.getDate()-1);}return n;}
-function deleteSet(id){const i=state.sets.findIndex(x=>x.id===id);if(i<0)return;const [removed]=state.sets.splice(i,1);state.deletedOnce=true;persist();checkAchievements();renderAll();showToast('Подход удалён · отмена доступна 4 сек');const t=$('#toast');t.innerHTML='Подход удалён · <button id="undoDelete">Вернуть</button>';$('#undoDelete').onclick=()=>{state.sets.push(removed);persist();renderAll();showToast('Подход возвращён');};setTimeout(()=>{if($('#undoDelete'))$('#undoDelete').remove();},4000);}
+function dayKey(d = new Date()) {
+  const date = d instanceof Date ? d : new Date(d);
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+}
+function workoutDays() {
+  const fromSets = state.sets.map(x => dayKey(new Date(x.date)));
+  const fromCardio = state.cardioSessions.map(x => dayKey(new Date(x.date)));
+  return [...new Set([...fromSets, ...fromCardio])].sort();
+}
+function streakCount() {
+  const days = workoutDays();
+  if (!days.length) return 0;
+  let cursor = new Date(); cursor.setHours(0,0,0,0);
+  if (!days.includes(dayKey(cursor))) cursor.setDate(cursor.getDate()-1);
+  let n = 0, missed = 0;
+  while (true) {
+    const key = dayKey(cursor);
+    if (days.includes(key)) { n++; missed = 0; }
+    else if (++missed > 1) break;
+    cursor.setDate(cursor.getDate()-1);
+    if (n > 3660) break;
+  }
+  return n;
+}
+function creatineStreak() {
+  const days = new Set(state.creatine.days);
+  let cursor = new Date(); cursor.setHours(0,0,0,0);
+  if (!days.has(dayKey(cursor))) cursor.setDate(cursor.getDate()-1);
+  let n = 0;
+  while (days.has(dayKey(cursor))) { n++; cursor.setDate(cursor.getDate()-1); if (n > 3660) break; }
+  return n;
+}
+function workoutCount() { return workoutDays().length; }
+function dayTonnageMap() {
+  return state.sets.reduce((map, set) => {
+    const key = dayKey(new Date(set.date));
+    map[key] = (map[key] || 0) + (Number(set.tonnage) || Number(set.weight) * Number(set.reps));
+    return map;
+  }, {});
+}
+function hasWeightGain() {
+  const history = state.profile.weightHistory || [];
+  return history.some((entry, index) => index > 0 && entry.value > history[index-1].value + 0.05);
+}
+function monsterUnlocked() {
+  const bestRatio = Math.max(0, ...state.sets.map(set => (Number(set.oneRM) || set.weight * (1 + set.reps/30)) / bodyWeightForRanks()));
+  return MUSCLES.some(m => rankForMuscle(m.id) >= APP_CONFIG.monsterMinRank) || bestRatio >= APP_CONFIG.monsterOneRMBodyweight;
+}
+function hasOverSixSameExercise() {
+  const counts = new Map();
+  for (const set of state.sets) {
+    const key = `${dayKey(new Date(set.date))}|${set.muscleId}|${set.exercise}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (counts.get(key) > 6) return true;
+  }
+  return false;
+}
+function legsBreakUnlocked() {
+  if (!state.sets.length) return false;
+  const legIds = new Set(['quads','hamstrings','glutes','calves']);
+  const legDates = state.sets.filter(x => legIds.has(x.muscleId)).map(x => new Date(x.date).getTime()).filter(Number.isFinite);
+  const allDates = [...state.sets.map(x => new Date(x.date).getTime()), ...state.cardioSessions.map(x => new Date(x.date).getTime())].filter(Number.isFinite);
+  if (!allDates.length) return false;
+  const baseline = legDates.length ? Math.max(...legDates) : Math.min(...allDates);
+  const daysWithoutLegs = (Date.now() - baseline) / 86400000;
+  const cutoff = Date.now() - APP_CONFIG.legRestDaysForAchievement * 86400000;
+  const otherTrainingRecently = state.sets.some(x => !legIds.has(x.muscleId) && new Date(x.date).getTime() >= cutoff) || state.cardioSessions.some(x => new Date(x.date).getTime() >= cutoff);
+  return daysWithoutLegs >= APP_CONFIG.legRestDaysForAchievement && otherTrainingRecently;
+}
+function armsOnlyWorkout() {
+  const armIds = new Set(['biceps','triceps','forearms']);
+  const byDay = new Map();
+  state.sets.forEach(set => {
+    const key = dayKey(new Date(set.date));
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(set);
+  });
+  return [...byDay.values()].some(daySets => daySets.length > 0 && daySets.every(set => armIds.has(set.muscleId)));
+}
+function trainingDateValues() {
+  return [...state.sets.map(x => x.date), ...state.cardioSessions.map(x => x.date)];
+}
+function unusualTrainingTime() {
+  return trainingDateValues().some(value => {
+    const d = new Date(value), h = d.getHours();
+    return Number.isFinite(d.getTime()) && (h >= 23 || h < 7);
+  });
+}
+function fridayOrSaturdayTraining() {
+  return trainingDateValues().some(value => {
+    const d = new Date(value), day = d.getDay(), h = d.getHours();
+    return Number.isFinite(d.getTime()) && ((day === 5 && h >= 17) || (day === 6 && h < 12));
+  });
+}
+function achievementDefs() {
+  const days = streakCount();
+  const creatineDays = creatineStreak();
+  const totalWorkouts = workoutCount();
+  const highVolume = Object.values(dayTonnageMap()).some(v => v >= APP_CONFIG.highVolumeTonnageKg);
+  const cardioDone = state.cardioSessions.length > 0;
+  const weightEntered = state.sets.some(x => Number(x.weight) > 0 || Number(x.oneRM) > 0);
+  const defs = [
+    {id:'first',icon:'🌱',name:'Подснежник',desc:'Сохрани первую тренировку.',rarity:'common',ok:state.sets.length>0},
+    {id:'first_weight',icon:'🏋️',name:'Одной ногой в Олимпии',desc:'Запиши первый рабочий вес или расчётный 1RM.',rarity:'common',ok:weightEntered},
+    {id:'weight_gain',icon:'📈',name:'Набор веса',desc:'Зафиксируй увеличение относительно предыдущего замера.',rarity:'uncommon',ok:hasWeightGain()},
+    {id:'tonnage',icon:'🥞',name:'Блинный вор',desc:'Набери 5 000 кг суммарного тоннажа за тренировочный день.',rarity:'rare',ok:Object.values(dayTonnageMap()).some(v=>v>=5000)},
+    {id:'monster',icon:'👹',name:'Да ты монстр',desc:`Достигни ранга ${RANKS[APP_CONFIG.monsterMinRank].name} или 1RM ≥ ${APP_CONFIG.monsterOneRMBodyweight}× веса тела.`,rarity:'epic',ok:monsterUnlocked()},
+    {id:'cardio',icon:'🏃',name:'Кардио есть — характер тоже',desc:`Отметь кардио-сессию или набери ${fmt(APP_CONFIG.highVolumeTonnageKg)} кг тоннажа за день.`,rarity:'uncommon',ok:cardioDone||highVolume},
+    {id:'workouts10',icon:'🎟️',name:'Железная прописка',desc:'Заверши 10 тренировочных дней.',rarity:'uncommon',stage:'10 тренировок',ok:totalWorkouts>=10},
+    {id:'workouts25',icon:'🏆',name:'Железная прописка · VIP',desc:'Заверши 25 тренировочных дней.',rarity:'epic',stage:'25 тренировок',ok:totalWorkouts>=25},
+    {id:'over6',icon:'♾️',name:'Бро, ну ещё один подход',desc:'Сделай больше 6 подходов одного упражнения за день.',rarity:'rare',ok:hasOverSixSameExercise()},
+    {id:'legsBreak',icon:'🦵',name:'День ног отменён',desc:`14 дней без ног при наличии других тренировок.`,rarity:'secret',ok:legsBreakUnlocked()},
+    {id:'legs',icon:'🦿',name:'Донт скип лег дей',desc:'Запиши упражнение на ноги.',rarity:'common',ok:state.sets.some(x=>['quads','hamstrings','glutes','calves'].includes(x.muscleId))},
+    {id:'creatine7',icon:'💧',name:'Креатиновый календарь',desc:'Отмечай креатин 7 дней подряд.',rarity:'uncommon',stage:'7 дней',ok:creatineDays>=7},
+    {id:'creatine30',icon:'🧪',name:'Креатиновый марафон',desc:'Отмечай креатин 30 дней подряд.',rarity:'epic',stage:'30 дней',ok:creatineDays>=30},
+    {id:'night',icon:'🌙',name:'Ночной рейд',desc:'Запиши тренировку до 07:00 или начиная с 23:00.',rarity:'secret',ok:unusualTrainingTime()},
+    {id:'armsOnly',icon:'💪',name:'Бицепс ради бицепса',desc:'Проведи тренировочный день только на руки.',rarity:'rare',ok:armsOnlyWorkout()},
+    {id:'streak7',icon:'🔥',name:'Памятник себе нерукотворный',desc:'Поддерживай серию 7 дней.',rarity:'uncommon',stage:'7 дней',ok:days>=7},
+    {id:'streak14',icon:'🗿',name:'Памятник себе нерукотворный · II',desc:'Поддерживай серию 14 дней.',rarity:'rare',stage:'14 дней',ok:days>=14},
+    {id:'streak30',icon:'⚡',name:'Памятник себе нерукотворный · III',desc:'Поддерживай серию 30 дней.',rarity:'epic',stage:'30 дней',ok:days>=30},
+    {id:'specialTime',icon:'📅',name:'Сорян, я в зале',desc:'Тренируйся в пятницу вечером или в субботу утром.',rarity:'secret',ok:fridayOrSaturdayTraining()},
+    {id:'reps',icon:'🔁',name:'Марафон повторений',desc:'Запиши подход на 20 или больше повторений.',rarity:'common',ok:state.sets.some(x=>x.reps>=20)},
+    {id:'delete',icon:'🗑️',name:'Анти-отказ',desc:'Удали хотя бы один записанный подход.',rarity:'common',ok:!!state.deletedOnce},
+    {id:'streak',icon:'🐦',name:'Железный Дуолинго',desc:'Серия тренировок достигла 7 дней.',rarity:'uncommon',ok:days>=7},
+    {id:'olympia',icon:'👑',name:'Бог Олимпии',desc:'Выведи хотя бы одну мышечную группу на ранг Олимпия.',rarity:'epic',ok:MUSCLES.some(m=>rankForMuscle(m.id)===6)},
+    {id:'creatine',icon:'💦',name:'Водяной',desc:'Отметь креатин 7 дней подряд.',rarity:'uncommon',ok:creatineDays>=7}
+  ];
+  return defs;
+}
+function checkAchievements({notify = true} = {}) {
+  const old = new Set(state.achievements || []);
+  const newlyUnlocked = achievementDefs().filter(a => a.ok && !old.has(a.id));
+  if (!newlyUnlocked.length) return false;
+  const now = new Date().toISOString();
+  newlyUnlocked.forEach(a => {
+    old.add(a.id);
+    state.achievementDates[a.id] = now;
+  });
+  state.achievements = [...old];
+  persist();
+  if (notify) newlyUnlocked.forEach(a => showToast(`🏆 Ачивка получена: ${a.name}`));
+  return true;
+}
+function renderAchievements() {
+  const defs = achievementDefs();
+  const unlocked = new Set(state.achievements || []);
+  const earnedCount = defs.filter(a => unlocked.has(a.id)).length;
+  const countNode = $('#achievementProgress');
+  if (countNode) countNode.textContent = `${earnedCount} / ${defs.length} открыто`;
+  const rarityFilter = $('#achievementFilter')?.value || 'all';
+  const visible = defs.filter(a => rarityFilter === 'all' || a.rarity === rarityFilter);
+  const names = {common:'Обычная',uncommon:'Необычная',rare:'Редкая',epic:'Эпическая',secret:'Секретная'};
+  $('#achievementList').innerHTML = visible.map(a => {
+    const earned = unlocked.has(a.id);
+    const secretHidden = a.rarity === 'secret' && !earned;
+    const name = secretHidden ? '???' : a.name;
+    const description = secretHidden ? 'Секретная ачивка. Условие скрыто.' : (earned ? `${a.desc}${a.stage ? ` · ${a.stage}` : ''}` : a.desc);
+    const stamp = earned ? `ОТКРЫТО${state.achievementDates[a.id] ? ` · ${new Date(state.achievementDates[a.id]).toLocaleDateString('ru-RU')}` : ''}` : 'ЗАКРЫТО';
+    const icon = secretHidden ? '🔒' : a.icon;
+    return `<article class="achievement rarity-${a.rarity} ${earned?'earned':''} ${secretHidden?'secret-hidden':''}" aria-label="${secretHidden?'Секретная ачивка':escapeHtml(name)}"><span class="achievement-icon">${icon}</span><div class="achievement-copy"><b>${escapeHtml(name)}</b><small>${escapeHtml(description)}</small><em>${names[a.rarity]} · ${stamp}</em></div></article>`;
+  }).join('') || '<p class="muted">В этой категории пока пусто.</p>';
+}
+function renderExtras() {
+  const streak = streakCount();
+  const status = streak>=14?'Тренер сам у тебя списывает':streak>=7?'Железный киборг':streak>=5?'Машина пошла':streak>=3?'Красавчик!':streak===2?'Мда, размялся':streak===1?'Ну, слабо...':'Диванный воин';
+  $('#streakValue').textContent = streak;
+  $('#streakStatus').textContent = status;
+  const trainingDays = new Set(workoutDays());
+  const days = Array.from({length:35},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(34-i));const k=dayKey(d);const done=trainingDays.has(k);return `<i class="heat-day ${done?'done':''}" title="${k}">${done?'🔥':''}</i>`}).join('');
+  $('#workoutCalendar').innerHTML = days;
+  $('#bodyWeight').value = state.profile.currentWeight == null ? '' : state.profile.currentWeight;
+  $('#athleteName').value = state.profile.name || '';
+  $('#athleteAge').value = state.profile.age == null ? '' : state.profile.age;
+  renderAthletePass();
+  renderWeightHistory();
+  $('#creatineDose').value = state.creatine.dose;
+  $('#creatineTime').value = state.creatine.reminder;
+  $('#creatineEnabled').checked = !!state.creatine.enabled;
+  const today=dayKey(),taken=state.creatine.days.includes(today);
+  $('#creatineToday').textContent=taken?'✓ Выпито сегодня':`Выпил ${state.creatine.dose}г сегодня`;
+  $('#creatineToday').classList.toggle('done',taken);
+  renderAchievements();
+}
+function ageStatus(age) {
+  if (!Number.isInteger(Number(age)) || Number(age) <= 0) return 'возраст не указан';
+  if (Number(age) < 20) return 'молодой реактор';
+  if (Number(age) <= 29) return 'прайм';
+  return 'колени уже предупреждают';
+}
+function renderAthletePass() {
+  const profile = state.profile;
+  const name = profile.name.trim() || 'НОВЫЙ АТЛЕТ';
+  $('#passDisplayName').textContent = name;
+  $('#passAgeStatus').textContent = profile.age ? `${profile.age} · (${ageStatus(profile.age)})` : ageStatus(null);
+  $('#passWeight').textContent = profile.currentWeight == null ? 'Вес не указан' : `${fmt(profile.currentWeight)} кг`;
+  $('#ageStatus').textContent = profile.age ? `Статус: ${ageStatus(profile.age)}` : 'Укажи возраст, чтобы получить статус атлета.';
+}
+function renderWeightHistory() {
+  const target = $('#weightHistoryList');
+  if (!target) return;
+  const history = [...(state.profile.weightHistory || [])].slice().reverse().slice(0,6);
+  target.innerHTML = history.length ? history.map(item => `<div class="weight-history-row"><span>${new Date(item.date).toLocaleDateString('ru-RU',{day:'2-digit',month:'short',year:'numeric'})}</span><strong>${fmt(item.value)} кг</strong></div>`).join('') : '<p class="muted">История замеров появится после первого ввода веса.</p>';
+}
+let undoDeleteTimer = null;
+function deleteSet(id) {
+  const index = state.sets.findIndex(x => x.id === id);
+  if (index < 0) return;
+  const [removed] = state.sets.splice(index, 1);
+  state.deletedOnce = true;
+  if (!persist()) { state.sets.splice(index, 0, removed); return; }
+  checkAchievements({notify:true});
+  renderAll();
+  showToast('Подход удалён. История пересчитана.');
+  const undoToast = $('#undoToast');
+  undoToast.replaceChildren(document.createTextNode('Подход удалён · '));
+  const undo = document.createElement('button');
+  undo.type = 'button'; undo.className = 'toast-undo'; undo.textContent = 'Вернуть';
+  undoToast.appendChild(undo);
+  undoToast.hidden = false;
+  undo.addEventListener('click', () => {
+    clearTimeout(undoDeleteTimer);
+    state.sets.push(removed);
+    persist(); renderAll();
+    undoToast.hidden = true;
+    showToast('Подход возвращён');
+  }, {once:true});
+  clearTimeout(undoDeleteTimer);
+  undoDeleteTimer = setTimeout(() => { undoToast.hidden = true; }, 4000);
+}
 function maybeCreatineReminder(){if(!state.creatine.enabled||state.creatine.days.includes(dayKey()))return;const now=new Date(),[h,m]=state.creatine.reminder.split(':').map(Number);if(now.getHours()*60+now.getMinutes()<h*60+m)return;$('#creatineReminder').hidden=false;if('Notification'in window&&Notification.permission==='granted'&&!sessionStorage.getItem('creatineNotice')){new Notification('IRON RANK',{body:'Пора закинуть креатин!'});sessionStorage.setItem('creatineNotice','1');}}
 // UI events
 $$('.nav-item').forEach(button => button.addEventListener('click', () => switchTab(button.dataset.tab)));
@@ -394,7 +696,37 @@ $('#rankupOverlay').addEventListener('click', event => {
 });
 $('#exportData').addEventListener('click', exportData);
 $('#historyList').addEventListener('click',e=>{const b=e.target.closest('[data-delete]');if(b)deleteSet(b.dataset.delete);});$('#muscleSetHistory').addEventListener('click',e=>{const b=e.target.closest('[data-delete]');if(b)deleteSet(b.dataset.delete);});
-$('#bodyWeight').addEventListener('change',e=>{state.profile.bodyWeight=Math.max(1,Number(e.target.value)||80);persist();renderAll();});$('#exerciseSearch').addEventListener('input',renderExerciseOptions);$('#exerciseFilter').addEventListener('change',renderExerciseOptions);
+$('#athleteName').addEventListener('change', e => {
+  state.profile.name = String(e.target.value || '').trim().slice(0,40);
+  persist(); renderAthletePass();
+});
+$('#athleteAge').addEventListener('change', e => {
+  const age = Number(e.target.value);
+  state.profile.age = Number.isInteger(age) && age > 0 && age <= 120 ? age : null;
+  persist(); renderAthletePass();
+});
+$('#bodyWeight').addEventListener('change', e => {
+  const value = Number(e.target.value);
+  if (e.target.value.trim() === '' || !Number.isFinite(value) || value <= 0) {
+    state.profile.currentWeight = null;
+    state.profile.bodyWeight = 80;
+  } else {
+    const rounded = Math.round(value * 10) / 10;
+    state.profile.currentWeight = rounded;
+    state.profile.bodyWeight = rounded;
+    const history = state.profile.weightHistory || (state.profile.weightHistory = []);
+    if (history.length === 0 || history[history.length-1].value !== rounded) history.push({date:new Date().toISOString(),value:rounded});
+  }
+  persist(); checkAchievements({notify:true}); renderAll();
+});
+$('#exerciseSearch').addEventListener('input',renderExerciseOptions);
+$('#exerciseFilter').addEventListener('change',renderExerciseOptions);
+$('#achievementFilter').addEventListener('change', renderAchievements);
+$('#markCardio').addEventListener('click', () => {
+  const today = dayKey();
+  if (!state.cardioSessions.some(x => dayKey(new Date(x.date)) === today)) state.cardioSessions.push({id:makeId(),date:new Date().toISOString(),note:'Кардио'});
+  persist(); checkAchievements({notify:true}); renderAll(); showToast('Кардио-сессия отмечена');
+});
 $('#creatineToday').addEventListener('click',()=>{const k=dayKey();if(!state.creatine.days.includes(k))state.creatine.days.push(k);persist();checkAchievements();renderAll();showToast('💧 Креатин отмечен!');});$('#creatineDose').addEventListener('change',e=>{state.creatine.dose=Math.max(.1,Number(e.target.value)||5);persist();renderAll();});$('#creatineTime').addEventListener('change',e=>{state.creatine.reminder=e.target.value;persist();});$('#creatineEnabled').addEventListener('change',async e=>{state.creatine.enabled=e.target.checked;persist();if(e.target.checked&&'Notification'in window&&Notification.permission==='default')await Notification.requestPermission();maybeCreatineReminder();});$('#healthConnect').addEventListener('click',()=>showToast('Samsung Health: потребуется Android Health Connect + Capacitor Bridge.'));$('#shareWorkout').addEventListener('click',()=>{const text=state.sets.slice(-30).map(x=>`${muscleById(x.muscleId).name}: ${x.exercise} — ${x.weight}×${x.reps} (1RM ${fmt(x.oneRM||0)} кг)`).join('\n');navigator.clipboard?.writeText(text).then(()=>showToast('Тренировка скопирована')).catch(()=>showToast('Не удалось скопировать'));});
 $('#importData').addEventListener('click', () => $('#importFile').click());
 $('#importFile').addEventListener('change', event => {
@@ -409,7 +741,9 @@ document.addEventListener('keydown', event => {
 });
 
 renderAll();
-checkAchievements(); maybeCreatineReminder();
+checkAchievements({notify:false});
+renderAll();
+maybeCreatineReminder();
 switchMapSide(activeMapSide);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('PWA service worker unavailable:', error)));
