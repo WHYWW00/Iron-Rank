@@ -183,6 +183,12 @@
           <div class="profile-metrics"><div><span>ОБЩИЙ XP</span><strong id="profileXp">0</strong></div><div><span>ПОДХОДЫ</span><strong id="profileSets">0</strong></div><div><span>ТОННАЖ</span><strong id="profileTonnage">0 кг</strong></div></div>
         </div>
         <div class="panel profile-ranks-panel"><div class="section-title-row"><div><p class="eyebrow">ПРОГРЕСС</p><h2>Ранги по группам</h2></div></div><div id="profileRanks" class="profile-ranks-list"></div></div>
+
+        <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">НЕ ПРОПУСКАЙ</p><h2>Серия тренировок 🔥</h2></div><strong class="streak-number"><span id="streakValue">0</span> дн.</strong></div><p id="streakStatus" class="streak-status">Диванный воин</p><div id="workoutCalendar" class="heat-calendar"></div></div>
+        <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">ЕЖЕДНЕВНАЯ ПРИВЫЧКА</p><h2>Креатин 💧</h2></div></div><button class="primary-button creatine-button" id="creatineToday">Выпил 5г сегодня</button><div class="settings-grid"><label>Дозировка, г<input class="field-control" id="creatineDose" type="number" min="0.1" step="0.5" value="5"></label><label>Напоминание<input class="field-control" id="creatineTime" type="time" value="09:00"></label></div><label class="toggle-line"><input id="creatineEnabled" type="checkbox"> Ежедневное напоминание</label><div id="creatineReminder" class="reminder-banner" hidden>Пора закинуть креатин!</div></div>
+        <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">ТВОИ НАГРАДЫ</p><h2>Ачивки 🏆</h2></div></div><div id="achievementList" class="achievement-grid"></div></div>
+        <div class="panel tracker-panel"><div class="section-title-row"><div><p class="eyebrow">НАСТРОЙКИ АТЛЕТА</p><h2>Параметры</h2></div></div><label class="field-label" for="bodyWeight">Собственный вес тела (кг)</label><input id="bodyWeight" class="field-control mono" type="number" min="1" max="500" step="0.1" value="80"><p class="data-description">Ранги рассчитываются по отношению расчётного 1RM к массе тела. Это игровая оценка, а не медицинский норматив.</p><button class="secondary-button" id="healthConnect">Подключить Samsung Health (Инструкция / Capacitor Bridge)</button><button class="secondary-button" id="shareWorkout">Экспорт тренировки в текст</button></div>
+
         <div class="panel data-panel"><div class="section-title-row"><div><p class="eyebrow">РЕЗЕРВНАЯ КОПИЯ</p><h2>Твои данные</h2></div><span class="privacy-pill"><i></i> НА УСТРОЙСТВЕ</span></div><p class="data-description">Прогресс хранится в LocalStorage этого браузера и не отправляется на сервер. Экспортируй JSON, чтобы перенести данные на другое устройство.</p><div class="data-actions"><button class="secondary-button" id="exportData"><span class="button-icon">↓</span> Экспорт JSON</button><button class="secondary-button" id="importData"><span class="button-icon">↑</span> Импорт JSON</button><input id="importFile" type="file" accept="application/json,.json" hidden></div><p class="data-feedback" id="dataFeedback" aria-live="polite"></p></div>
         <div class="safety-note"><span class="note-icon">ⓘ</span><p>IRON RANK — игровой дневник прогресса, а не план тренировок или медицинская рекомендация. Записывай выполненные подходы; не увеличивай нагрузку ради очков.</p></div>
       </section>
@@ -200,14 +206,15 @@
     <div class="sheet-handle"></div>
     <div class="sheet-header"><div><p class="eyebrow" id="sheetEyebrow">МЫШЕЧНАЯ ГРУППА</p><h2 id="sheetTitle">Грудь</h2></div><button class="icon-button close-sheet" id="closeSheet" aria-label="Закрыть">×</button></div>
     <div class="sheet-rank-block"><div class="sheet-rank-meta"><div><span class="chip-label">ТЕКУЩИЙ РАНГ</span><strong id="sheetRank">Новичок</strong></div><div class="sheet-xp"><strong id="sheetXp">0 XP</strong><small id="sheetNext">До Бронзы: 250 XP</small></div></div><div class="progress-track"><div id="sheetProgressFill"></div></div><div class="progress-foot"><span id="sheetProgressLabel">0%</span><span id="sheetTonnage">Тоннаж: 0 кг</span></div></div>
-    <div class="sheet-form-wrap"><div class="form-title-row"><h3>Записать подход</h3><span class="xp-preview-pill" id="xpPreview">+0 XP</span></div>
+    <div class="sheet-form-wrap"><p id="sheetBest" class="muted">Лучший подход: пока нет</p><div class="form-title-row"><h3>Записать подход</h3><span class="xp-preview-pill" id="xpPreview">+0 XP</span></div>
       <form id="setForm">
-        <label class="field-label" for="exerciseSelect">Упражнение</label><select id="exerciseSelect" class="field-control"></select>
+        <label class="field-label" for="exerciseSearch">Поиск упражнения</label><input id="exerciseSearch" class="field-control" placeholder="Например, жим..." type="search"><label class="field-label" for="exerciseFilter">Тип</label><select id="exerciseFilter" class="field-control"><option value="all">База + изоляция</option><option value="base">База</option><option value="iso">Изоляция / тренажёры</option></select><label class="field-label" for="exerciseSelect">Упражнение</label><select id="exerciseSelect" class="field-control"></select>
         <div class="field-grid"><div><label class="field-label" for="weightInput">Вес, кг</label><input id="weightInput" class="field-control mono" type="number" inputmode="decimal" min="0.1" max="1000" step="0.5" value="20" required></div><div><label class="field-label" for="repsInput">Повторения</label><input id="repsInput" class="field-control mono" type="number" inputmode="numeric" min="1" max="100" step="1" value="8" required></div></div>
         <div class="formula-note"><span>XP = вес × повторы × коэф.</span><strong id="coefficientLabel">× 1.10</strong></div>
         <button class="primary-button save-set-button" type="submit">Сохранить подход <span>↗</span></button>
       </form>
     </div>
+    <div class="sheet-sets" id="muscleSetHistory"></div>
     <div class="sheet-footnote">Сохраняются только введённые тобой записи. Ранг — условная игровая шкала.</div>
   </section>
 
