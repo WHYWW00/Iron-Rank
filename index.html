@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B0D12">
+  <meta name="description" content="IRON RANK — локальный фитнес-трекер с картой мышечных групп и игровыми рангами.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>IRON RANK — Muscle Progress</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#map" aria-label="IRON RANK — на главную">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="brand-copy"><strong>IRON<span>RANK</span></strong><small>TRAINING DATABASE</small></span>
+      </a>
+      <div class="topbar-right">
+        <span class="local-indicator"><i></i> LOCAL SAVE</span>
+        <button class="icon-button" id="quickProfile" aria-label="Открыть профиль" title="Профиль">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="mainContent">
+      <section class="view active" id="mapView" aria-labelledby="mapTitle">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">ПАНЕЛЬ АТЛЕТА / 01</p>
+            <h1 id="mapTitle">Карта тела<span class="heading-dot">.</span></h1>
+            <p class="subheading">Выбери мышечную группу, чтобы увидеть её прогресс.</p>
+          </div>
+          <div class="overall-chip" aria-live="polite">
+            <span class="chip-label">ОБЩИЙ РАНГ</span>
+            <strong id="mapOverallRank">Новичок</strong>
+            <small id="mapOverallScore">0.0 / 6.0</small>
+          </div>
+        </div>
+
+        <div class="map-layout">
+          <section class="panel anatomy-panel" aria-label="Интерактивная карта мышц">
+            <div class="panel-topline">
+              <div class="segmented" role="group" aria-label="Вид карты">
+                <button class="segment active" data-view="front" aria-pressed="true">Спереди</button>
+                <button class="segment" data-view="back" aria-pressed="false">Сзади</button>
+              </div>
+              <span class="tiny-status"><i></i> LIVE MAP</span>
+            </div>
+            <div class="anatomy-stage">
+              <div class="map-grid" aria-hidden="true"></div>
+              <svg id="frontMap" class="body-map" viewBox="0 0 360 640" role="group" aria-label="Мышечные группы, вид спереди">
+                <defs>
+                  <linearGradient id="olympiaGradFront" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD700"/><stop offset=".48" stop-color="#FF7A59"/><stop offset="1" stop-color="#FF2A85"/></linearGradient>
+                </defs>
+                <g class="body-base">
+                  <circle cx="180" cy="55" r="29"/><path d="M165 83h30v32h-30z"/>
+                  <path d="M132 111 Q112 113 99 128 L82 186 Q76 206 91 215 L113 192 L119 157 L123 233 Q128 270 138 302 L222 302 Q232 270 237 233 L241 157 L247 192 L269 215 Q284 206 278 186 L261 128 Q248 113 228 111 L207 105 L195 113 L165 113 L153 105Z"/>
+                  <path d="M139 294 Q130 316 126 349 L119 420 Q116 448 132 451 L151 448 L164 369 L180 310 L196 369 L209 448 L228 451 Q244 448 241 420 L234 349 Q230 316 221 294Z"/>
+                  <path d="M125 442 Q112 466 113 510 L119 568 Q121 583 137 580 L151 576 L156 516 L164 451Z"/>
+                  <path d="M235 442 Q248 466 247 510 L241 568 Q239 583 223 580 L209 576 L204 516 L196 451Z"/>
+                  <path d="M115 568 Q104 584 109 608 Q114 622 148 620 L157 613 L151 576Z"/>
+                  <path d="M245 568 Q256 584 251 608 Q246 622 212 620 L203 613 L209 576Z"/>
+                </g>
+                <g class="muscle" data-muscle="shoulders" tabindex="0" role="button" aria-label="Плечи">
+                  <path d="M101 132 Q109 115 131 119 L145 139 Q137 161 118 168 Q100 160 101 132Z"/>
+                  <path d="M259 132 Q251 115 229 119 L215 139 Q223 161 242 168 Q260 160 259 132Z"/>
+                </g>
+                <g class="muscle" data-muscle="chest" tabindex="0" role="button" aria-label="Грудь">
+                  <path d="M143 145 Q159 133 178 143 L177 185 Q157 195 136 179 Q132 160 143 145Z"/>
+                  <path d="M217 145 Q201 133 182 143 L183 185 Q203 195 224 179 Q228 160 217 145Z"/>
+                </g>
+                <g class="muscle" data-muscle="biceps" tabindex="0" role="button" aria-label="Бицепс">
+                  <path d="M91 181 Q101 169 113 177 L111 222 Q104 235 94 229 Q85 211 91 181Z"/>
+                  <path d="M269 181 Q259 169 247 177 L249 222 Q256 235 266 229 Q275 211 269 181Z"/>
+                </g>
+                <g class="muscle" data-muscle="forearms" tabindex="0" role="button" aria-label="Предплечья">
+                  <path d="M91 238 Q101 232 109 240 L103 295 Q98 309 87 304 Q78 286 91 238Z"/>
+                  <path d="M269 238 Q259 232 251 240 L257 295 Q262 309 273 304 Q282 286 269 238Z"/>
+                </g>
+                <g class="muscle" data-muscle="abs" tabindex="0" role="button" aria-label="Пресс">
+                  <path d="M151 191 Q180 199 209 191 L213 277 Q181 291 147 277Z"/>
+                  <path class="detail-line" d="M180 199v83M151 219h58M149 245h62M150 267h60"/>
+                </g>
+                <g class="muscle" data-muscle="quads" tabindex="0" role="button" aria-label="Квадрицепсы">
+                  <path d="M137 309 Q155 301 174 313 L163 408 Q157 433 137 432 Q125 418 130 379Z"/>
+                  <path d="M223 309 Q205 301 186 313 L197 408 Q203 433 223 432 Q235 418 230 379Z"/>
+                </g>
+                <g class="muscle" data-muscle="calves" tabindex="0" role="button" aria-label="Икры">
+                  <path d="M127 462 Q138 450 153 461 L147 531 Q141 552 126 546 Q116 527 121 493Z"/>
+                  <path d="M233 462 Q222 450 207 461 L213 531 Q219 552 234 546 Q244 527 239 493Z"/>
+                </g>
+              </svg>
+
+              <svg id="backMap" class="body-map hidden" viewBox="0 0 360 640" role="group" aria-label="Мышечные группы, вид сзади">
+                <defs>
+                  <linearGradient id="olympiaGradBack" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD700"/><stop offset=".48" stop-color="#FF7A59"/><stop offset="1" stop-color="#FF2A85"/></linearGradient>
+                </defs>
+                <g class="body-base">
+                  <circle cx="180" cy="55" r="29"/><path d="M165 83h30v32h-30z"/>
+                  <path d="M132 111 Q112 113 99 128 L82 186 Q76 206 91 215 L113 192 L119 157 L123 233 Q128 270 138 302 L222 302 Q232 270 237 233 L241 157 L247 192 L269 215 Q284 206 278 186 L261 128 Q248 113 228 111 L207 105 L195 113 L165 113 L153 105Z"/>
+                  <path d="M139 294 Q130 316 126 349 L119 420 Q116 448 132 451 L151 448 L164 369 L180 310 L196 369 L209 448 L228 451 Q244 448 241 420 L234 349 Q230 316 221 294Z"/>
+                  <path d="M125 442 Q112 466 113 510 L119 568 Q121 583 137 580 L151 576 L156 516 L164 451Z"/>
+                  <path d="M235 442 Q248 466 247 510 L241 568 Q239 583 223 580 L209 576 L204 516 L196 451Z"/>
+                  <path d="M115 568 Q104 584 109 608 Q114 622 148 620 L157 613 L151 576Z"/>
+                  <path d="M245 568 Q256 584 251 608 Q246 622 212 620 L203 613 L209 576Z"/>
+                </g>
+                <g class="muscle" data-muscle="shoulders" tabindex="0" role="button" aria-label="Плечи">
+                  <path d="M101 132 Q109 115 131 119 L145 139 Q137 161 118 168 Q100 160 101 132Z"/>
+                  <path d="M259 132 Q251 115 229 119 L215 139 Q223 161 242 168 Q260 160 259 132Z"/>
+                </g>
+                <g class="muscle" data-muscle="back" tabindex="0" role="button" aria-label="Спина">
+                  <path d="M149 122 Q180 110 211 122 L205 170 Q180 190 155 170Z"/>
+                  <path d="M145 174 Q159 180 176 183 L170 272 Q150 263 137 229Z"/>
+                  <path d="M215 174 Q201 180 184 183 L190 272 Q210 263 223 229Z"/>
+                </g>
+                <g class="muscle" data-muscle="triceps" tabindex="0" role="button" aria-label="Трицепс">
+                  <path d="M91 180 Q101 168 113 177 L111 224 Q104 236 94 229 Q84 210 91 180Z"/>
+                  <path d="M269 180 Q259 168 247 177 L249 224 Q256 236 266 229 Q276 210 269 180Z"/>
+                </g>
+                <g class="muscle" data-muscle="forearms" tabindex="0" role="button" aria-label="Предплечья">
+                  <path d="M91 238 Q101 232 109 240 L103 295 Q98 309 87 304 Q78 286 91 238Z"/>
+                  <path d="M269 238 Q259 232 251 240 L257 295 Q262 309 273 304 Q282 286 269 238Z"/>
+                </g>
+                <g class="muscle" data-muscle="glutes" tabindex="0" role="button" aria-label="Ягодицы">
+                  <path d="M137 276 Q158 267 178 283 L177 328 Q153 345 133 320Z"/>
+                  <path d="M223 276 Q202 267 182 283 L183 328 Q207 345 227 320Z"/>
+                </g>
+                <g class="muscle" data-muscle="hamstrings" tabindex="0" role="button" aria-label="Бицепс бедра">
+                  <path d="M137 340 Q155 333 174 344 L164 424 Q157 444 137 438 Q126 419 130 384Z"/>
+                  <path d="M223 340 Q205 333 186 344 L196 424 Q203 444 223 438 Q234 419 230 384Z"/>
+                </g>
+                <g class="muscle" data-muscle="calves" tabindex="0" role="button" aria-label="Икры">
+                  <path d="M127 462 Q138 450 153 461 L147 531 Q141 552 126 546 Q116 527 121 493Z"/>
+                  <path d="M233 462 Q222 450 207 461 L213 531 Q219 552 234 546 Q244 527 239 493Z"/>
+                </g>
+              </svg>
+              <div class="map-hint"><span class="hint-pulse"></span> Нажми на выделенную зону</div>
+            </div>
+            <div class="rank-legend" id="rankLegend" aria-label="Шкала рангов"></div>
+          </section>
+
+          <aside class="panel muscle-index-panel">
+            <div class="section-title-row">
+              <div><p class="eyebrow">РАСПРЕДЕЛЕНИЕ</p><h2>Мышечные группы</h2></div>
+              <span class="count-pill" id="muscleCount">11 ЗОН</span>
+            </div>
+            <div class="muscle-list" id="muscleList"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view" id="logView" aria-labelledby="logTitle">
+        <div class="page-heading">
+          <div><p class="eyebrow">ИСТОРИЯ / 02</p><h1 id="logTitle">Журнал<span class="heading-dot">.</span></h1><p class="subheading">Только твои сохранённые подходы и начисленный XP.</p></div>
+          <div class="overall-chip compact-chip"><span class="chip-label">ПОДХОДОВ</span><strong id="totalSets">0</strong><small>в истории</small></div>
+        </div>
+        <div class="stat-grid">
+          <article class="panel stat-card"><span class="stat-label">ВСЕГО XP</span><strong class="stat-value" id="logTotalXp">0</strong><span class="stat-foot">игровые очки</span></article>
+          <article class="panel stat-card"><span class="stat-label">ТОННАЖ</span><strong class="stat-value" id="logTotalTonnage">0 <small>кг</small></strong><span class="stat-foot">вес × повторения</span></article>
+        </div>
+        <div class="panel history-panel">
+          <div class="section-title-row"><div><p class="eyebrow">ПОСЛЕДНИЕ ЗАПИСИ</p><h2>Лента подходов</h2></div><span class="count-pill" id="historyCount">0 ЗАПИСЕЙ</span></div>
+          <div id="historyList" class="history-list"></div>
+        </div>
+        <div class="panel quick-add-panel">
+          <div class="quick-add-copy"><p class="eyebrow">НОВАЯ ЗАПИСЬ</p><h2>Добавить подход</h2><p>Выбери группу мышц на карте, чтобы открыть форму записи.</p></div>
+          <button class="primary-button" id="goToMap">Открыть карту <span>↗</span></button>
+        </div>
+      </section>
+
+      <section class="view" id="profileView" aria-labelledby="profileTitle">
+        <div class="page-heading"><div><p class="eyebrow">АТЛЕТ / 03</p><h1 id="profileTitle">Профиль<span class="heading-dot">.</span></h1><p class="subheading">Сводка достижений и управление данными.</p></div><div class="profile-emblem">IR<span>+</span></div></div>
+        <div class="panel profile-hero">
+          <div class="profile-hero-top"><div><p class="eyebrow">ТВОЙ ТЕКУЩИЙ УРОВЕНЬ</p><div class="profile-rank" id="profileOverallRank">Новичок</div><div class="profile-score mono" id="profileOverallScore">0.0 / 6.0</div></div><div class="rank-medal" id="rankMedal">I</div></div>
+          <div class="overall-progress-track"><div id="overallProgressFill"></div></div>
+          <div class="profile-metrics"><div><span>ОБЩИЙ XP</span><strong id="profileXp">0</strong></div><div><span>ПОДХОДЫ</span><strong id="profileSets">0</strong></div><div><span>ТОННАЖ</span><strong id="profileTonnage">0 кг</strong></div></div>
+        </div>
+        <div class="panel profile-ranks-panel"><div class="section-title-row"><div><p class="eyebrow">ПРОГРЕСС</p><h2>Ранги по группам</h2></div></div><div id="profileRanks" class="profile-ranks-list"></div></div>
+        <div class="panel data-panel"><div class="section-title-row"><div><p class="eyebrow">РЕЗЕРВНАЯ КОПИЯ</p><h2>Твои данные</h2></div><span class="privacy-pill"><i></i> НА УСТРОЙСТВЕ</span></div><p class="data-description">Прогресс хранится в LocalStorage этого браузера и не отправляется на сервер. Экспортируй JSON, чтобы перенести данные на другое устройство.</p><div class="data-actions"><button class="secondary-button" id="exportData"><span class="button-icon">↓</span> Экспорт JSON</button><button class="secondary-button" id="importData"><span class="button-icon">↑</span> Импорт JSON</button><input id="importFile" type="file" accept="application/json,.json" hidden></div><p class="data-feedback" id="dataFeedback" aria-live="polite"></p></div>
+        <div class="safety-note"><span class="note-icon">ⓘ</span><p>IRON RANK — игровой дневник прогресса, а не план тренировок или медицинская рекомендация. Записывай выполненные подходы; не увеличивай нагрузку ради очков.</p></div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Основная навигация">
+      <button class="nav-item active" data-tab="map" aria-current="page"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M3 5.5 8.5 3l7 2 5.5-2.5v16L15.5 21l-7-2L3 21V5.5Z"/><path d="M8.5 3v16m7-14v16"/></svg></span><span>Карта тела</span></button>
+      <button class="nav-item" data-tab="log"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M8 4h12M8 10h12M8 16h12M4 4h.01M4 10h.01M4 16h.01"/></svg></span><span>Журнал</span></button>
+      <button class="nav-item" data-tab="profile"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><span>Профиль</span></button>
+    </nav>
+  </div>
+
+  <div class="sheet-backdrop" id="sheetBackdrop" aria-hidden="true"></div>
+  <section class="bottom-sheet" id="muscleSheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header"><div><p class="eyebrow" id="sheetEyebrow">МЫШЕЧНАЯ ГРУППА</p><h2 id="sheetTitle">Грудь</h2></div><button class="icon-button close-sheet" id="closeSheet" aria-label="Закрыть">×</button></div>
+    <div class="sheet-rank-block"><div class="sheet-rank-meta"><div><span class="chip-label">ТЕКУЩИЙ РАНГ</span><strong id="sheetRank">Новичок</strong></div><div class="sheet-xp"><strong id="sheetXp">0 XP</strong><small id="sheetNext">До Бронзы: 250 XP</small></div></div><div class="progress-track"><div id="sheetProgressFill"></div></div><div class="progress-foot"><span id="sheetProgressLabel">0%</span><span id="sheetTonnage">Тоннаж: 0 кг</span></div></div>
+    <div class="sheet-form-wrap"><div class="form-title-row"><h3>Записать подход</h3><span class="xp-preview-pill" id="xpPreview">+0 XP</span></div>
+      <form id="setForm">
+        <label class="field-label" for="exerciseSelect">Упражнение</label><select id="exerciseSelect" class="field-control"></select>
+        <div class="field-grid"><div><label class="field-label" for="weightInput">Вес, кг</label><input id="weightInput" class="field-control mono" type="number" inputmode="decimal" min="0.1" max="1000" step="0.5" value="20" required></div><div><label class="field-label" for="repsInput">Повторения</label><input id="repsInput" class="field-control mono" type="number" inputmode="numeric" min="1" max="100" step="1" value="8" required></div></div>
+        <div class="formula-note"><span>XP = вес × повторы × коэф.</span><strong id="coefficientLabel">× 1.10</strong></div>
+        <button class="primary-button save-set-button" type="submit">Сохранить подход <span>↗</span></button>
+      </form>
+    </div>
+    <div class="sheet-footnote">Сохраняются только введённые тобой записи. Ранг — условная игровая шкала.</div>
+  </section>
+
+  <div class="rankup-overlay" id="rankupOverlay" aria-hidden="true">
+    <div class="rankup-card"><div class="rankup-stars">✦　✧　✦</div><p class="eyebrow">МЫШЕЧНЫЙ ПРОГРЕСС</p><div class="rankup-title">RANK UP</div><div class="rankup-muscle" id="rankupMuscle">Грудь</div><div class="rankup-newrank" id="rankupNewRank">Бронза</div><div class="rankup-caption">Новый ранг разблокирован</div><button class="primary-button" id="closeRankup">Продолжить <span>→</span></button></div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js" defer></script>
+</body>
+</html>
