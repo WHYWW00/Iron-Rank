@@ -1,5 +1,5 @@
 'use strict';
-const CACHE_NAME = 'iron-rank-shell-v2.1';
+const CACHE_NAME = 'iron-rank-shell-v2.2';
 const APP_SHELL = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icon.svg', './icon-192.png', './icon-512.png', './healthBridge.js'
@@ -8,7 +8,10 @@ self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  // Keep caches for other apps that may share the same GitHub Pages origin.
+  event.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME && /iron[-_]?rank/i.test(key)).map(key => caches.delete(key))))
+    .then(() => self.clients.claim()));
 });
 // Capacitor Local Notifications hook: native builds can post this message to schedule reminders.
 self.addEventListener('message', event => {

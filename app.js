@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'v2.1';
+const APP_VERSION = 'v2.2';
 const DATA_SCHEMA_VERSION = 2;
 const APP_CONFIG = Object.freeze({
   monsterMinRank: 5,          // Алмаз и выше
@@ -9,6 +9,8 @@ const APP_CONFIG = Object.freeze({
   legRestDaysForAchievement: 14
 });
 const STORAGE_KEY = 'ironrank.progress.v1';
+const RETURN_AFTER_RESET_KEY = 'ironrank.return-after-reset.v1';
+const RETURN_ACHIEVEMENT_WORKOUTS = 10;
 const RANKS = [
   { name: 'Новичок', min: 0, color: '#4B5563', glow: 'rgba(75,85,99,.25)' },
   { name: 'Бронза', min: 250, color: '#CD7F32', glow: 'rgba(205,127,50,.48)' },
@@ -51,7 +53,8 @@ function emptyState() {
     cardioSessions: [],
     achievements: [],
     achievementDates: {},
-    deletedOnce: false
+    deletedOnce: false,
+    returnedAfterReset: localStorage.getItem(RETURN_AFTER_RESET_KEY) === '1'
   };
 }
 function normalizeState(parsed) {
@@ -93,7 +96,8 @@ function normalizeState(parsed) {
     cardioSessions,
     achievements: [...new Set(migratedAchievements)],
     achievementDates: parsed.achievementDates && typeof parsed.achievementDates === 'object' ? parsed.achievementDates : {},
-    deletedOnce: Boolean(parsed.deletedOnce)
+    deletedOnce: Boolean(parsed.deletedOnce),
+    returnedAfterReset: Boolean(parsed.returnedAfterReset) || localStorage.getItem(RETURN_AFTER_RESET_KEY) === '1'
   };
 }
 function loadState() {
@@ -367,6 +371,188 @@ function showToast(message) {
   };
   showNext();
 }
+let resetFocusTarget = null;
+let resetInProgress = false;
+
+function openFullResetModal() {
+  if (resetInProgress) return;
+  resetFocusTarget = document.activeElement;
+  $('#resetStepOne').hidden = false;
+  $('#resetStepTwo').hidden = true;
+  $('#fullResetModal').hidden = false;
+  $('#fullResetModal').setAttribute('aria-hidden', 'false');
+  document.body.classList.add('reset-modal-open');
+  $('#resetProceed').focus({ preventScroll: true });
+}
+function closeFullResetModal() {
+  const modal = $('#fullResetModal');
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  modal.setAttribute('aria-hidden', 'true');
+  if (!$('#muscleSheet').classList.contains('open')) document.body.classList.remove('reset-modal-open');
+  if (resetFocusTarget && typeof resetFocusTarget.focus === 'function') {
+    try { resetFocusTarget.focus({ preventScroll: true }); } catch (_) { resetFocusTarget.focus(); }
+  }
+  resetFocusTarget = null;
+}
+function isIronRankStorageKey(key) {
+  const value = String(key || '').toLowerCase();
+  const compact = value.replace(/[^a-z0-9]/g, '');
+  return value === STORAGE_KEY.toLowerCase() || compact.includes('ironrank') || value === 'creatinenotice';
+}
+function removeIronRankStorageKeys(storage, label, report) {
+  if (!storage) return;
+  let keys = [];
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key !== null) keys.push(key);
+    }
+  } catch (error) {
+    report.errors.push({ area: label, message: `Не удалось прочитать ${label}: ${error.message}` });
+    return;
+  }
+  keys.filter(isIronRankStorageKey).forEach(key => {
+    try {
+      storage.removeItem(key);
+      report[label].push(key);
+    } catch (error) {
+      report.errors.push({ area: label, key, message: `Не удалось удалить ${key}: ${error.message}` });
+    }
+  });
+  // Verify that no matching keys are left behind.
+  try {
+    const leftovers = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key !== null && isIronRankStorageKey(key)) leftovers.push(key);
+    }
+    if (leftovers.length) {
+      leftovers.forEach(key => report.errors.push({ area: label, key, message: `Ключ остался после очистки: ${key}` }));
+    }
+  } catch (error) {
+    report.errors.push({ area: label, message: `Не удалось проверить очистку ${label}: ${error.message}` });
+  }
+}
+async function clearIronRankPwaArtifacts(report) {
+  // Unregister only this app's worker. GitHub Pages may host other apps on the same origin.
+  if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+    try {
+      const expectedScript = new URL('./sw.js', location.href);
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      for (const registration of registrations) {
+        const workers = [registration.active, registration.waiting, registration.installing].filter(Boolean);
+        const belongsToThisApp = workers.some(worker => {
+          try {
+            const script = new URL(worker.scriptURL);
+            return script.origin === expectedScript.origin && script.pathname === expectedScript.pathname;
+          } catch (_) { return false; }
+        });
+        if (belongsToThisApp) {
+          const unregistered = await registration.unregister();
+          if (unregistered) report.unregisteredServiceWorkers.push(registration.scope);
+        }
+      }
+    } catch (error) {
+      report.errors.push({ area: 'serviceWorker', message: `Не удалось снять регистрацию Service Worker: ${error.message}` });
+    }
+  }
+
+  // Delete only caches named for IRON RANK; preserve other applications' caches on this origin.
+  if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+    try {
+      const names = await window.caches.keys();
+      for (const name of names) {
+        if (!isIronRankStorageKey(name)) continue;
+        try {
+          if (await window.caches.delete(name)) report.deletedCaches.push(name);
+        } catch (error) {
+          report.errors.push({ area: 'cacheStorage', key: name, message: `Не удалось удалить кэш ${name}: ${error.message}` });
+        }
+      }
+    } catch (error) {
+      report.errors.push({ area: 'cacheStorage', message: `Не удалось прочитать Cache Storage: ${error.message}` });
+    }
+  }
+}
+function resetRuntimeUi() {
+  clearTimeout(undoDeleteTimer);
+  clearTimeout(toastTimer);
+  toastQueue = [];
+  toastBusy = false;
+  $('#toast').classList.remove('show');
+  $('#toast').textContent = '';
+  $('#undoToast').hidden = true;
+
+  closeSheet();
+  selectedMuscleId = null;
+  activeMapSide = 'front';
+  $('#rankupOverlay').classList.remove('open');
+  $('#rankupOverlay').setAttribute('aria-hidden', 'true');
+  $('#exerciseSearch').value = '';
+  $('#exerciseFilter').value = 'all';
+  $('#achievementFilter').value = 'all';
+  $('#dataFeedback').textContent = '';
+
+  // Replace the whole in-memory model, not just its persistent copy.
+  state = emptyState();
+  renderAll();
+  switchMapSide('front');
+  switchTab('map');
+}
+async function performFullReset() {
+  if (resetInProgress) return;
+  resetInProgress = true;
+  const confirmButton = $('#resetConfirm');
+  confirmButton.disabled = true;
+  confirmButton.textContent = 'Стираем…';
+
+  const report = {
+    localStorage: [],
+    sessionStorage: [],
+    deletedCaches: [],
+    unregisteredServiceWorkers: [],
+    errors: []
+  };
+
+  try { removeIronRankStorageKeys(window.localStorage, 'localStorage', report); }
+  catch (error) { report.errors.push({ area: 'localStorage', message: `LocalStorage недоступен: ${error.message}` }); }
+  try { removeIronRankStorageKeys(window.sessionStorage, 'sessionStorage', report); }
+  catch (error) { report.errors.push({ area: 'sessionStorage', message: error.message }); }
+
+  // One-purpose marker survives the wipe so the next clean launch can award the comeback achievement.
+  try { localStorage.setItem(RETURN_AFTER_RESET_KEY, '1'); report.localStorage.push(`${RETURN_AFTER_RESET_KEY} (установлен маркер возвращения)`); }
+  catch (error) { report.errors.push({ area: 'localStorage', message: `Не удалось установить маркер возвращения: ${error.message}` }); }
+
+  resetFocusTarget = null;
+  closeFullResetModal();
+  resetRuntimeUi();
+  await clearIronRankPwaArtifacts(report);
+
+  console.groupCollapsed(`IRON RANK ${APP_VERSION} · отчёт полного сброса`);
+  console.info('Удалённые ключи LocalStorage:', report.localStorage.length ? report.localStorage : 'совпадений нет');
+  console.info('Удалённые ключи SessionStorage:', report.sessionStorage.length ? report.sessionStorage : 'совпадений нет');
+  console.info('Удалённые кэши Cache Storage:', report.deletedCaches.length ? report.deletedCaches : 'совпадений нет');
+  console.info('Снятые регистрации Service Worker:', report.unregisteredServiceWorkers.length ? report.unregisteredServiceWorkers : 'совпадений нет');
+  if (report.errors.length) console.warn('Ошибки при очистке:', report.errors);
+  console.groupEnd();
+
+  const storageFailed = report.errors.some(item => item.area === 'localStorage' || item.area === 'sessionStorage');
+  const pwaFailed = report.errors.some(item => item.area === 'cacheStorage' || item.area === 'serviceWorker');
+  if (storageFailed) {
+    showToast('Не все данные удалось удалить — смотри консоль');
+    resetInProgress = false;
+    confirmButton.disabled = false;
+    confirmButton.textContent = 'Стереть всё';
+    return;
+  }
+
+  showToast(pwaFailed ? 'Данные удалены; кэш PWA очистился не полностью' : 'Все данные IRON RANK удалены');
+  // The immediate render is already clean; reload after the toast so the app boots
+  // without the old controller and registers a fresh v2.1 service worker.
+  window.setTimeout(() => window.location.reload(), 2750);
+}
+
 function switchTab(tab) {
   const map = { map: 'mapView', log: 'logView', profile: 'profileView' };
   if (!map[tab]) return;
@@ -532,6 +718,7 @@ function achievementDefs() {
   const weightEntered = state.sets.some(x => Number(x.weight) > 0 || Number(x.oneRM) > 0);
   const defs = [
     {id:'first',icon:'🌱',name:'Подснежник',desc:'Сохрани первую тренировку.',rarity:'common',ok:state.sets.length>0},
+    {id:'everything_will_work_out',icon:'🧭',name:'Всё получится',desc:'Без лишнего шума. Просто иди к цели.',rarity:'epic',ok:!!state.returnedAfterReset || totalWorkouts>=RETURN_ACHIEVEMENT_WORKOUTS,stage:state.returnedAfterReset?'Возвращение после полного сброса':`${RETURN_ACHIEVEMENT_WORKOUTS} тренировок`},
     {id:'first_weight',icon:'🏋️',name:'Одной ногой в Олимпии',desc:'Запиши первый рабочий вес или расчётный 1RM.',rarity:'common',ok:weightEntered},
     {id:'weight_gain',icon:'📈',name:'Набор веса',desc:'Зафиксируй увеличение относительно предыдущего замера.',rarity:'uncommon',ok:hasWeightGain()},
     {id:'tonnage',icon:'🥞',name:'Блинный вор',desc:'Набери 5 000 кг суммарного тоннажа за тренировочный день.',rarity:'rare',ok:Object.values(dayTonnageMap()).some(v=>v>=5000)},
@@ -568,6 +755,10 @@ function checkAchievements({notify = true} = {}) {
     state.achievementDates[a.id] = now;
   });
   state.achievements = [...old];
+  if (old.has('everything_will_work_out')) {
+    state.returnedAfterReset = false;
+    try { localStorage.removeItem(RETURN_AFTER_RESET_KEY); } catch (error) { console.warn('Не удалось очистить маркер возвращения:', error); }
+  }
   persist();
   if (notify) newlyUnlocked.forEach(a => showToast(`🏆 Ачивка получена: ${a.name}`));
   return true;
@@ -722,12 +913,34 @@ $('#bodyWeight').addEventListener('change', e => {
 $('#exerciseSearch').addEventListener('input',renderExerciseOptions);
 $('#exerciseFilter').addEventListener('change',renderExerciseOptions);
 $('#achievementFilter').addEventListener('change', renderAchievements);
+$('#checkComebackAchievement').addEventListener('click', () => {
+  const before = new Set(state.achievements || []);
+  const unlocked = checkAchievements({ notify: true });
+  renderAchievements();
+  if (!unlocked || before.has('everything_will_work_out')) showToast(`Проверка выполнена: нужно возвращение после сброса или ${RETURN_ACHIEVEMENT_WORKOUTS} тренировок.`);
+});
 $('#markCardio').addEventListener('click', () => {
   const today = dayKey();
   if (!state.cardioSessions.some(x => dayKey(new Date(x.date)) === today)) state.cardioSessions.push({id:makeId(),date:new Date().toISOString(),note:'Кардио'});
   persist(); checkAchievements({notify:true}); renderAll(); showToast('Кардио-сессия отмечена');
 });
 $('#creatineToday').addEventListener('click',()=>{const k=dayKey();if(!state.creatine.days.includes(k))state.creatine.days.push(k);persist();checkAchievements();renderAll();showToast('💧 Креатин отмечен!');});$('#creatineDose').addEventListener('change',e=>{state.creatine.dose=Math.max(.1,Number(e.target.value)||5);persist();renderAll();});$('#creatineTime').addEventListener('change',e=>{state.creatine.reminder=e.target.value;persist();});$('#creatineEnabled').addEventListener('change',async e=>{state.creatine.enabled=e.target.checked;persist();if(e.target.checked&&'Notification'in window&&Notification.permission==='default')await Notification.requestPermission();maybeCreatineReminder();});$('#healthConnect').addEventListener('click',()=>showToast('Samsung Health: потребуется Android Health Connect + Capacitor Bridge.'));$('#shareWorkout').addEventListener('click',()=>{const text=state.sets.slice(-30).map(x=>`${muscleById(x.muscleId).name}: ${x.exercise} — ${x.weight}×${x.reps} (1RM ${fmt(x.oneRM||0)} кг)`).join('\n');navigator.clipboard?.writeText(text).then(()=>showToast('Тренировка скопирована')).catch(()=>showToast('Не удалось скопировать'));});
+$('#fullResetStart').addEventListener('click', openFullResetModal);
+$('#resetProceed').addEventListener('click', () => {
+  $('#resetStepOne').hidden = true;
+  $('#resetStepTwo').hidden = false;
+  $('#resetConfirm').focus({ preventScroll: true });
+});
+$('#resetBack').addEventListener('click', () => {
+  $('#resetStepTwo').hidden = true;
+  $('#resetStepOne').hidden = false;
+  $('#resetProceed').focus({ preventScroll: true });
+});
+$('#resetConfirm').addEventListener('click', performFullReset);
+$$('[data-reset-cancel]').forEach(button => button.addEventListener('click', closeFullResetModal));
+$('#fullResetModal').addEventListener('click', event => {
+  if (event.target === $('#fullResetModal')) closeFullResetModal();
+});
 $('#importData').addEventListener('click', () => $('#importFile').click());
 $('#importFile').addEventListener('change', event => {
   importData(event.target.files && event.target.files[0]);
@@ -735,7 +948,8 @@ $('#importFile').addEventListener('change', event => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
-    if ($('#rankupOverlay').classList.contains('open')) $('#closeRankup').click();
+    if (!$('#fullResetModal').hidden) closeFullResetModal();
+    else if ($('#rankupOverlay').classList.contains('open')) $('#closeRankup').click();
     else if ($('#muscleSheet').classList.contains('open')) closeSheet();
   }
 });

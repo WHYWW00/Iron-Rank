@@ -200,6 +200,7 @@
             <option value="all">Все редкости</option><option value="common">Common · Обычная</option><option value="uncommon">Uncommon · Необычная</option><option value="rare">Rare · Редкая</option><option value="epic">Epic · Эпическая</option><option value="secret">Secret · Секретная</option>
           </select>
           <div id="achievementList" class="achievement-grid"></div>
+          <button class="secondary-button achievement-check-button" id="checkComebackAchievement" type="button"><span class="button-icon">✦</span> Проверить «Всё получится»</button>
         </section>
         <section class="panel tracker-panel athlete-settings" aria-labelledby="athleteSettingsTitle">
           <div class="section-title-row"><div><p class="eyebrow">НАСТРОЙКИ АТЛЕТА</p><h2 id="athleteSettingsTitle">Данные пропуска</h2></div></div>
@@ -217,6 +218,11 @@
         </section>
 
         <div class="panel data-panel"><div class="section-title-row"><div><p class="eyebrow">РЕЗЕРВНАЯ КОПИЯ</p><h2>Твои данные</h2></div><span class="privacy-pill"><i></i> НА УСТРОЙСТВЕ</span></div><p class="data-description">Прогресс хранится в LocalStorage этого браузера и не отправляется на сервер. Экспортируй JSON, чтобы перенести данные на другое устройство.</p><div class="data-actions"><button class="secondary-button" id="exportData"><span class="button-icon">↓</span> Экспорт JSON</button><button class="secondary-button" id="importData"><span class="button-icon">↑</span> Импорт JSON</button><input id="importFile" type="file" accept="application/json,.json" hidden></div><p class="data-feedback" id="dataFeedback" aria-live="polite"></p></div>
+        <section class="panel danger-zone" aria-labelledby="dangerZoneTitle">
+          <div class="danger-zone-heading"><div><p class="eyebrow">ОПАСНАЯ ЗОНА / TEST MODE</p><h2 id="dangerZoneTitle">Полный сброс</h2></div><span class="danger-symbol" aria-hidden="true">!</span></div>
+          <p>Удалит все тренировки, подходы, ранги, серии, ачивки, профиль, историю веса и отметки креатина на этом устройстве. Это действие нельзя отменить.</p>
+          <button type="button" class="danger-button" id="fullResetStart"><span aria-hidden="true">⌫</span> Полный сброс</button>
+        </section>
         <div class="safety-note"><span class="note-icon">ⓘ</span><p>IRON RANK — игровой дневник прогресса, а не план тренировок или медицинская рекомендация. Записывай выполненные подходы; не увеличивай нагрузку ради очков.</p></div>
       </section>
     </main>
@@ -248,6 +254,23 @@
 
   <div class="rankup-overlay" id="rankupOverlay" aria-hidden="true">
     <div class="rankup-card"><div class="rankup-stars">✦　✧　✦</div><p class="eyebrow">МЫШЕЧНЫЙ ПРОГРЕСС</p><div class="rankup-title">RANK UP</div><div class="rankup-muscle" id="rankupMuscle">Грудь</div><div class="rankup-newrank" id="rankupNewRank">Бронза</div><div class="rankup-caption">Новый ранг разблокирован</div><button class="primary-button" id="closeRankup">Продолжить <span>→</span></button></div>
+  </div>
+  <div class="reset-modal" id="fullResetModal" hidden aria-hidden="true">
+    <div class="reset-modal-backdrop" data-reset-cancel></div>
+    <section class="reset-modal-card" id="resetStepOne" role="dialog" aria-modal="true" aria-labelledby="resetStepOneTitle">
+      <div class="reset-modal-icon" aria-hidden="true">!</div>
+      <p class="eyebrow">ПОДТВЕРЖДЕНИЕ 1 / 2</p>
+      <h2 id="resetStepOneTitle">Сбросить весь прогресс?</h2>
+      <p>Будут удалены все пользовательские данные IRON RANK, включая профиль, историю тренировок, 1RM, ачивки, стрики и креатин. Вернуть их из приложения будет невозможно.</p>
+      <div class="reset-modal-actions"><button type="button" class="secondary-button" data-reset-cancel>Отмена</button><button type="button" class="danger-button" id="resetProceed">Продолжить</button></div>
+    </section>
+    <section class="reset-modal-card" id="resetStepTwo" role="dialog" aria-modal="true" aria-labelledby="resetStepTwoTitle" hidden>
+      <div class="reset-modal-icon final" aria-hidden="true">×</div>
+      <p class="eyebrow">ПОСЛЕДНЕЕ ПРЕДУПРЕЖДЕНИЕ / 2 ИЗ 2</p>
+      <h2 id="resetStepTwoTitle">Стереть всё окончательно?</h2>
+      <p>IRON RANK вернётся к чистому состоянию. Будут удалены данные приложения и его офлайн-кэш, после чего экран перезагрузится.</p>
+      <div class="reset-modal-actions"><button type="button" class="secondary-button" id="resetBack">Назад</button><button type="button" class="danger-button danger-button-final" id="resetConfirm">Стереть всё</button></div>
+    </section>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="undo-toast" id="undoToast" role="status" aria-live="polite" hidden></div>
