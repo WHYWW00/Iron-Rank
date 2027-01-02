@@ -44,6 +44,16 @@
           </div>
         </div>
 
+        <section class="rest-timer map-rest-timer" aria-label="Таймер отдыха">
+          <div class="rest-timer-heading"><div><p class="eyebrow">ВОССТАНОВЛЕНИЕ</p><h3>Таймер отдыха</h3></div><strong id="restTimerDisplay" class="rest-timer-clock" aria-live="off">01:30</strong></div>
+          <div class="rest-timer-controls">
+            <label for="restDuration">Длительность</label>
+            <select id="restDuration" class="field-control"><option value="45">45 сек</option><option value="60">1 мин</option><option value="90" selected>1 мин 30 сек</option><option value="120">2 мин</option><option value="180">3 мин</option><option value="240">4 мин</option></select>
+            <button type="button" class="secondary-button rest-timer-start" id="restTimerStart">Старт отдыха</button>
+            <button type="button" class="rest-timer-stop" id="restTimerStop" aria-label="Остановить таймер">×</button>
+          </div>
+        </section>
+
         <div class="map-layout">
           <section class="panel anatomy-panel" aria-label="Интерактивная карта мышц">
             <div class="panel-topline">
@@ -187,6 +197,8 @@
         <div class="panel profile-hero">
           <div class="profile-hero-top"><div><p class="eyebrow">ТВОЙ ТЕКУЩИЙ УРОВЕНЬ</p><div class="profile-rank" id="profileOverallRank">Новичок</div><div class="profile-score mono" id="profileOverallScore">0.0 / 6.0</div></div><div class="rank-medal" id="rankMedal">I</div></div>
           <div class="overall-progress-track"><div id="overallProgressFill"></div></div>
+          <div class="rank-audit-panel" id="rankAuditSummary" aria-live="polite"><div><span>Анализ</span><strong>0 подходов · 0 тренировочных дней</strong></div><div><span>Погрешность / штрафы</span><strong>±22% · −0%</strong></div><div><span>До следующего ранга</span><strong>1 300 эффективных XP до Бронзы</strong></div></div>
+          <details class="rank-formula-details" id="rankFormulaDetails"><summary>Показать формулу и расчёт</summary><p>Базовый индекс корректируется на погрешность, стабильность, повторяющиеся лёгкие сессии и активность. Ранг подтверждается тремя стабильными сессиями.</p></details>
           <div class="profile-metrics"><div><span>ОБЩИЙ XP</span><strong id="profileXp">0</strong></div><div><span>ПОДХОДЫ</span><strong id="profileSets">0</strong></div><div><span>ТОННАЖ</span><strong id="profileTonnage">0 кг</strong></div></div>
         </div>
         <div class="panel profile-ranks-panel"><div class="section-title-row"><div><p class="eyebrow">ПРОГРЕСС</p><h2>Ранги по группам</h2></div></div><div id="profileRanks" class="profile-ranks-list"></div></div>
@@ -208,9 +220,16 @@
             <label>Имя / Ник<input id="athleteName" class="field-control" type="text" maxlength="40" autocomplete="nickname" placeholder="Например, IRONFOX"></label>
             <label>Возраст<input id="athleteAge" class="field-control mono" type="number" min="1" max="120" step="1" inputmode="numeric" placeholder="Возраст"></label>
           </div>
+          <div class="sound-settings" aria-labelledby="soundSettingsTitle">
+            <div class="sound-settings-heading"><div><p class="eyebrow">ОБРАТНАЯ СВЯЗЬ</p><h3 id="soundSettingsTitle">Звуковые эффекты</h3></div><button type="button" class="secondary-button sound-test-button" id="testSound">♫ Тест звука</button></div>
+            <label class="toggle-line sound-toggle"><input id="soundEnabled" type="checkbox" checked> Звуки</label>
+            <label class="sound-volume-label" for="soundVolume"><span>Громкость</span><strong id="soundVolumeValue">38%</strong></label>
+            <input id="soundVolume" class="sound-volume" type="range" min="0" max="100" step="1" value="38">
+            <p class="data-description sound-note">Звуки создаются браузером и не требуют аудиофайлов. Первый звук включится после первого нажатия или касания.</p>
+          </div>
           <p id="ageStatus" class="age-status">Укажи возраст, чтобы получить статус атлета.</p>
           <label class="field-label" for="bodyWeight">Текущий вес тела, кг <span class="optional-label">необязательно</span></label>
-          <input id="bodyWeight" class="field-control mono" type="number" min="1" max="500" step="0.1" placeholder="Не указан">
+          <input id="bodyWeight" class="field-control mono" type="number" min="0" max="500" step="0.25" inputmode="decimal" placeholder="Не указан">
           <p class="data-description">Вес используется для коэффициента 1RM / масса тела. Если поле пустое, расчёт использует базовое значение 80 кг. История замеров сохраняется для ачивки набора веса.</p>
           <div class="weight-history"><div class="weight-history-heading">ИСТОРИЯ ВЕСА</div><div id="weightHistoryList"></div></div>
           <button class="secondary-button" id="healthConnect">Подключить Samsung Health (Инструкция / Capacitor Bridge)</button>
@@ -239,11 +258,11 @@
   <section class="bottom-sheet" id="muscleSheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
     <div class="sheet-handle"></div>
     <div class="sheet-header"><div><p class="eyebrow" id="sheetEyebrow">МЫШЕЧНАЯ ГРУППА</p><h2 id="sheetTitle">Грудь</h2></div><button class="icon-button close-sheet" id="closeSheet" aria-label="Закрыть">×</button></div>
-    <div class="sheet-rank-block"><div class="sheet-rank-meta"><div><span class="chip-label">ТЕКУЩИЙ РАНГ</span><strong id="sheetRank">Новичок</strong></div><div class="sheet-xp"><strong id="sheetXp">0 XP</strong><small id="sheetNext">До Бронзы: 250 XP</small></div></div><div class="progress-track"><div id="sheetProgressFill"></div></div><div class="progress-foot"><span id="sheetProgressLabel">0%</span><span id="sheetTonnage">Тоннаж: 0 кг</span></div></div>
+    <div class="sheet-rank-block"><div class="sheet-rank-meta"><div><span class="chip-label">ТЕКУЩИЙ РАНГ</span><strong id="sheetRank">Новичок</strong></div><div class="sheet-xp"><strong id="sheetXp">0 XP</strong><small id="sheetNext">До Бронзы: 250 XP</small></div></div><div class="progress-track"><div id="sheetProgressFill"></div></div><div class="progress-foot"><span id="sheetProgressLabel">0%</span><span id="sheetTonnage">Тоннаж: 0 кг</span></div><div class="sheet-rank-audit" id="sheetRankAudit">Анализ: пока недостаточно данных.</div></div>
     <div class="sheet-form-wrap"><p id="sheetBest" class="muted">Лучший подход: пока нет</p><div class="form-title-row"><h3>Записать подход</h3><span class="xp-preview-pill" id="xpPreview">+0 XP</span></div>
       <form id="setForm">
         <label class="field-label" for="exerciseSearch">Поиск упражнения</label><input id="exerciseSearch" class="field-control" placeholder="Например, жим..." type="search"><label class="field-label" for="exerciseFilter">Тип</label><select id="exerciseFilter" class="field-control"><option value="all">База + изоляция</option><option value="base">База</option><option value="iso">Изоляция / тренажёры</option></select><label class="field-label" for="exerciseSelect">Упражнение</label><select id="exerciseSelect" class="field-control"></select>
-        <div class="field-grid"><div><label class="field-label" for="weightInput">Вес, кг</label><input id="weightInput" class="field-control mono" type="number" inputmode="decimal" min="0.1" max="1000" step="0.5" value="20" required></div><div><label class="field-label" for="repsInput">Повторения</label><input id="repsInput" class="field-control mono" type="number" inputmode="numeric" min="1" max="100" step="1" value="8" required></div></div>
+        <div class="field-grid"><div><label class="field-label" for="weightInput">Вес, кг</label><input id="weightInput" class="field-control mono" type="number" inputmode="decimal" min="0" max="1000" step="0.25" value="20" required></div><div><label class="field-label" for="repsInput">Повторения</label><input id="repsInput" class="field-control mono" type="number" inputmode="numeric" min="1" max="100" step="1" value="8" required></div></div>
         <div class="formula-note"><span>XP = вес × повторы × коэф.</span><strong id="coefficientLabel">× 1.10</strong></div>
         <button class="primary-button save-set-button" type="submit">Сохранить подход <span>↗</span></button>
       </form>

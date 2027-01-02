@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'v2.2';
+const APP_VERSION = 'v2.1';
 const DATA_SCHEMA_VERSION = 2;
 const APP_CONFIG = Object.freeze({
   monsterMinRank: 5,          // Алмаз и выше
@@ -11,14 +11,15 @@ const APP_CONFIG = Object.freeze({
 const STORAGE_KEY = 'ironrank.progress.v1';
 const RETURN_AFTER_RESET_KEY = 'ironrank.return-after-reset.v1';
 const RETURN_ACHIEVEMENT_WORKOUTS = 10;
+const SOUND_SETTINGS_KEY = 'ironrank.sound-settings.v1';
 const RANKS = [
   { name: 'Новичок', min: 0, color: '#4B5563', glow: 'rgba(75,85,99,.25)' },
-  { name: 'Бронза', min: 250, color: '#CD7F32', glow: 'rgba(205,127,50,.48)' },
-  { name: 'Серебро', min: 750, color: '#C0C0C0', glow: 'rgba(192,192,192,.4)' },
-  { name: 'Золото', min: 1600, color: '#FFD700', glow: 'rgba(255,215,0,.45)' },
-  { name: 'Платина', min: 2800, color: '#E5E4E2', glow: 'rgba(56,189,248,.58)' },
-  { name: 'Алмаз', min: 4500, color: '#00F0FF', glow: 'rgba(0,240,255,.58)' },
-  { name: 'Олимпия', min: 7000, color: '#FF2A85', glow: 'rgba(255,42,133,.72)' }
+  { name: 'Бронза', min: 1300, color: '#CD7F32', glow: 'rgba(205,127,50,.48)' },
+  { name: 'Серебро', min: 2800, color: '#C0C0C0', glow: 'rgba(192,192,192,.4)' },
+  { name: 'Золото', min: 5000, color: '#FFD700', glow: 'rgba(255,215,0,.45)' },
+  { name: 'Платина', min: 7800, color: '#E5E4E2', glow: 'rgba(56,189,248,.58)' },
+  { name: 'Алмаз', min: 11500, color: '#00F0FF', glow: 'rgba(0,240,255,.58)' },
+  { name: 'Олимпия', min: 16000, color: '#FF2A85', glow: 'rgba(255,42,133,.72)' }
 ];
 
 const MUSCLES = [
@@ -42,6 +43,48 @@ let selectedMuscleId = null;
 let activeMapSide = 'front';
 let toastTimer = null;
 let state = loadState();
+let soundSettings = loadSoundSettings();
+let audioContext = null;
+let lastAchievementSoundAt = 0;
+let restTimerInterval = null;
+let restTimerEndsAt = 0;
+
+function defaultSoundSettings() {
+  return { enabled: true, volume: 0.38 };
+}
+function loadSoundSettings() {
+  try {
+    const raw = localStorage.getItem(SOUND_SETTINGS_KEY);
+    if (!raw) return defaultSoundSettings();
+    const parsed = JSON.parse(raw);
+    const volume = Number(parsed?.volume);
+    return {
+      enabled: typeof parsed?.enabled === 'boolean' ? parsed.enabled : true,
+      volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0.38
+    };
+  } catch (error) {
+    console.warn('Не удалось загрузить настройки звука:', error);
+    return defaultSoundSettings();
+  }
+}
+function persistSoundSettings() {
+  try {
+    localStorage.setItem(SOUND_SETTINGS_KEY, JSON.stringify(soundSettings));
+    return true;
+  } catch (error) {
+    console.warn('Не удалось сохранить настройки звука:', error);
+    showToast('Не удалось сохранить настройки звука');
+    return false;
+  }
+}
+function renderSoundSettings() {
+  const enabled = $('#soundEnabled');
+  const volume = $('#soundVolume');
+  const value = $('#soundVolumeValue');
+  if (enabled) enabled.checked = !!soundSettings.enabled;
+  if (volume) volume.value = String(Math.round(soundSettings.volume * 100));
+  if (value) value.textContent = `${Math.round(soundSettings.volume * 100)}%`;
+}
 
 function emptyState() {
   return {
@@ -63,12 +106,13 @@ function normalizeState(parsed) {
   }
   const base = emptyState();
   const incomingProfile = parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : {};
-  const legacyBodyWeight = Number(incomingProfile.bodyWeight);
+  const legacyBodyWeightRaw = Number(incomingProfile.bodyWeight);
+  const legacyBodyWeight = normalizeQuarterWeight(legacyBodyWeightRaw) ?? legacyBodyWeightRaw;
   const migratedCurrentWeight = Number.isFinite(Number(incomingProfile.currentWeight)) && Number(incomingProfile.currentWeight) > 0
-    ? Number(incomingProfile.currentWeight)
+    ? (normalizeQuarterWeight(incomingProfile.currentWeight) ?? Number(incomingProfile.currentWeight))
     : (!('currentWeight' in incomingProfile) && Number.isFinite(legacyBodyWeight) && legacyBodyWeight > 0 && legacyBodyWeight !== 80 ? legacyBodyWeight : null);
   let weightHistory = Array.isArray(incomingProfile.weightHistory)
-    ? incomingProfile.weightHistory.filter(x => x && Number.isFinite(Number(x.value)) && Number(x.value) > 0 && typeof x.date === 'string').map(x => ({ date: x.date, value: Number(x.value) }))
+    ? incomingProfile.weightHistory.filter(x => x && Number.isFinite(Number(x.value)) && Number(x.value) > 0 && typeof x.date === 'string').map(x => ({ date: x.date, value: normalizeQuarterWeight(x.value) ?? Number(x.value) }))
     : [];
   if (!weightHistory.length && migratedCurrentWeight != null) {
     weightHistory = [{ date: parsed.createdAt || new Date().toISOString(), value: migratedCurrentWeight }];
@@ -92,7 +136,7 @@ function normalizeState(parsed) {
       weightHistory
     },
     creatine: { ...base.creatine, ...(parsed.creatine || {}), days: Array.isArray(parsed.creatine?.days) ? [...new Set(parsed.creatine.days.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)))] : [] },
-    sets: parsed.sets.filter(isValidSet),
+    sets: parsed.sets.filter(isValidSet).map(item => ({ ...item, weight: normalizeQuarterWeight(item.weight) ?? item.weight, oneRM: normalizeQuarterWeight(item.weight) * (1 + item.reps / 30) })),
     cardioSessions,
     achievements: [...new Set(migratedAchievements)],
     achievementDates: parsed.achievementDates && typeof parsed.achievementDates === 'object' ? parsed.achievementDates : {},
@@ -132,28 +176,138 @@ function persist() {
   }
 }
 function muscleById(id) { return MUSCLES.find(m => m.id === id); }
+function normalizeQuarterWeight(value) {
+  const number = Number(String(value ?? '').trim().replace(',', '.'));
+  if (!Number.isFinite(number) || number < 0) return null;
+  const quarter = Math.round(number * 4) / 4;
+  return Math.abs(number * 4 - Math.round(number * 4)) < 1e-6 ? Math.round(number * 4) / 4 : quarter;
+}
+function setupQuarterWeightInput(input) {
+  if (!input) return;
+  input.min = '0'; input.step = '0.25'; input.setAttribute('inputmode','decimal');
+  const validate = () => {
+    input.setCustomValidity('');
+    const raw = String(input.value || '').trim().replace(',', '.');
+    if (!raw) return;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) input.setCustomValidity('Введи неотрицательный вес.');
+  };
+  input.addEventListener('input', () => { input.setCustomValidity(''); if (input.value.includes(',')) input.value = input.value.replace(',', '.'); validate(); });
+  input.addEventListener('change', () => { input.setCustomValidity(''); validate(); });
+  input.addEventListener('blur', () => {
+    input.setCustomValidity('');
+    if (!String(input.value).trim()) return;
+    const value = normalizeQuarterWeight(input.value);
+    if (value !== null) input.value = value.toFixed(2);
+    validate();
+  });
+}
 function bodyWeightForRanks() { return Math.max(1, Number(state.profile.currentWeight) || Number(state.profile.bodyWeight) || 80); }
 function muscleStats(id) {
  const sets=state.sets.filter(x=>x.muscleId===id), xp=sets.reduce((a,x)=>a+x.xp,0), tonnage=sets.reduce((a,x)=>a+x.tonnage,0);
  const best=Math.max(0,...sets.map(x=>x.oneRM||x.weight*(1+x.reps/30)));
- const bestSet=sets.filter(x=>(x.oneRM||0)===best).sort((a,b)=>new Date(b.date)-new Date(a.date))[0];
+ const bestSet=sets.filter(x=>(x.oneRM||x.weight*(1+x.reps/30))===best).sort((a,b)=>new Date(b.date)-new Date(a.date))[0];
  return {xp,tonnage,sets:sets.length,best1rm:best,bestSet};
 }
 const RATIO_BASE=[0,.35,.55,.8,1.05,1.35,1.7], RATIO_ISO=[0,.12,.2,.3,.42,.58,.78];
-function rankForMuscle(id) {
- const m=muscleById(id), sets=state.sets.filter(x=>x.muscleId===id); let best=0;
- sets.forEach(x=>{const ratio=(x.oneRM||x.weight*(1+x.reps/30))/bodyWeightForRanks(); const iso=(m.exercises.find(e=>e.name===x.exercise)?.type||'base')==='iso'; const thresholds=iso?RATIO_ISO:RATIO_BASE; let r=0; thresholds.forEach((v,i)=>{if(ratio>=v)r=i;}); best=Math.max(best,r);}); return best;
+const RANK_CONFIRMATION_SESSIONS = 3;
+const RANK_FORMULA_TEXT = 'База = (лучший 1RM / масса тела × 650) + ln(1 + тоннаж) × 55 + √(тренировочные дни) × 80 + min(стаж дней, 120) × 1,5. Эффективный индекс = База × (1 − погрешность) × стабильность × анти-накрутка × активность. Ранг выдаётся по порогам 0 / 1 300 / 2 800 / 5 000 / 7 800 / 11 500 / 16 000 XP и подтверждается 3 стабильными сессиями.';
+function getMuscleAudit(id) {
+ const muscle = muscleById(id);
+ const sets = state.sets.filter(x => x.muscleId === id && Number.isFinite(Number(x.weight)) && Number.isFinite(Number(x.reps)) && !Number.isNaN(new Date(x.date).getTime()));
+ if (!sets.length) return { rawIndex:0, effectiveXP:0, uncertainty:0.22, penalty:0, activityFactor:1, stabilityFactor:1, antiFarmFactor:1, confirmationSessions:0, rankIndex:0, reason:'Недостаточно данных', sessions:0, tonnage:0, best1rm:0, baseIndex:0, anomaly:false, formula:RANK_FORMULA_TEXT };
+ const byDay = new Map();
+ sets.forEach(set => {
+   const date = new Date(set.date);
+   if (Number.isNaN(date.getTime())) return;
+   const key = dayKey(date);
+   if (!byDay.has(key)) byDay.set(key, []);
+   byDay.get(key).push(set);
+ });
+ const days = [...byDay.keys()].sort();
+ if (!days.length) return { rawIndex:0, effectiveXP:0, uncertainty:.22, penalty:0, activityFactor:1, stabilityFactor:1, antiFarmFactor:1, confirmationSessions:0, rankIndex:0, reason:'Нет корректных дат тренировок', sessions:0, tonnage:0, best1rm:0, baseIndex:0, anomaly:false, formula:RANK_FORMULA_TEXT };
+ const sessionBest = days.map(day => {
+   const daySets = byDay.get(day);
+   const best = Math.max(...daySets.map(x => Number(x.oneRM) || x.weight * (1 + x.reps / 30)));
+   return { day, best, sets:daySets };
+ });
+ const estimates = sessionBest.map(x => x.best).filter(Number.isFinite);
+ const best1rm = Math.max(...estimates);
+ const sorted = [...estimates].sort((a,b)=>a-b);
+ const median = sorted.length % 2 ? sorted[(sorted.length-1)/2] : (sorted[sorted.length/2-1]+sorted[sorted.length/2])/2;
+ // Compare repeated estimates only within the same exercise to avoid mixing unlike movements.
+ const byExercise = new Map();
+ sets.forEach(set => {
+   const estimate = Number(set.oneRM) || set.weight * (1 + set.reps / 30);
+   if (!byExercise.has(set.exercise)) byExercise.set(set.exercise, new Map());
+   const sessions = byExercise.get(set.exercise), key = dayKey(new Date(set.date));
+   sessions.set(key, Math.max(sessions.get(key) || 0, estimate));
+ });
+ const cvs = [...byExercise.values()].filter(m => m.size >= 2).map(m => {
+   const values = [...m.values()], avg = values.reduce((a,b)=>a+b,0)/values.length;
+   return avg > 0 ? Math.sqrt(values.reduce((sum,v)=>sum+(v-avg)**2,0)/values.length)/avg : 0;
+ });
+ const cv = cvs.length ? cvs.reduce((a,b)=>a+b,0)/cvs.length : 0;
+ const repeatedSamples = cvs.length ? [...byExercise.values()].filter(m=>m.size>=2).reduce((sum,m)=>sum+m.size,0) : 0;
+ const uncertainty = repeatedSamples < 2 ? .22 : repeatedSamples < 4 ? .16 : Math.min(.24, Math.max(.035, cv * .65));
+ const anomaly = estimates.length >= 2 && median > 0 && best1rm > median * 1.28 && !sessionBest.slice(-3).some(x => x.best >= best1rm * .9);
+ const stabilityFactor = anomaly ? .78 : Math.max(.82, 1 - Math.max(0, cv - .08) * .5);
+ const totalTonnage = sets.reduce((sum,x)=>sum+(Number(x.weight)||0)*(Number(x.reps)||0),0);
+ const strengthRatio = best1rm / bodyWeightForRanks();
+ const trainingDays = days.length;
+ const firstDate = new Date(`${days[0]}T12:00:00`), lastDate = new Date(`${days[days.length-1]}T12:00:00`);
+ const tenureDays = Math.max(0, Math.floor((lastDate-firstDate)/86400000));
+ const baseIndex = strengthRatio * 650 + Math.log1p(totalTonnage) * 55 + Math.sqrt(trainingDays) * 80 + Math.min(tenureDays,120) * 1.5;
+ const lightSessions = sessionBest.filter(session => session.sets.length && session.sets.every(x => {
+   const estimated = Number(x.oneRM) || x.weight * (1 + x.reps / 30);
+   return x.reps >= 8 && estimated <= best1rm * .55;
+ })).length;
+ const antiFarmFactor = Math.max(.72, 1 - Math.max(0, lightSessions - 2) * .035);
+ const latestDate = new Date(`${days[days.length-1]}T12:00:00`);
+ const daysInactive = Math.max(0, Math.floor((new Date() - latestDate) / 86400000));
+ const activityFactor = daysInactive <= 14 ? 1 : Math.max(.55, 1 - (daysInactive - 14) * .006);
+ const resetPenalty = state.returnedAfterReset ? .94 : state.deletedOnce ? .96 : 1;
+ const effectiveXP = Math.max(0, baseIndex * (1 - uncertainty) * stabilityFactor * antiFarmFactor * activityFactor * resetPenalty);
+ const rawIndex = rankForXp(effectiveXP);
+ const recent = sessionBest.slice(-RANK_CONFIRMATION_SESSIONS);
+ const confirmationSessions = recent.filter(x => x.best >= best1rm * .88).length;
+ let rankIndex = rawIndex;
+ let reason = 'Показатели стабильны';
+ if (rawIndex > 0 && (recent.length < RANK_CONFIRMATION_SESSIONS || confirmationSessions < RANK_CONFIRMATION_SESSIONS)) {
+   rankIndex = Math.max(0, rawIndex - 1);
+   reason = `Подтверждение: ${confirmationSessions}/${RANK_CONFIRMATION_SESSIONS} стабильных сессий`;
+ }
+ const recentTwo = sessionBest.slice(-2);
+ if (recentTwo.length === 2 && recentTwo.every(x => x.best < best1rm * .7)) {
+   rankIndex = Math.max(0, rankIndex - 1);
+   reason = 'Откат: показатели последних сессий заметно ниже личного пика';
+ }
+ if (daysInactive > 45) reason = `Простой ${daysInactive} дн. · применён коэффициент активности`;
+ if (state.returnedAfterReset) reason += ' · учтено возвращение после сброса';
+ else if (state.deletedOnce) reason += ' · учтено удаление записей';
+ const penalty = Math.round((1 - (1-uncertainty)*stabilityFactor*antiFarmFactor*activityFactor*resetPenalty)*100);
+ return { rawIndex, effectiveXP, uncertainty, penalty, activityFactor, stabilityFactor, antiFarmFactor, confirmationSessions, rankIndex, reason, sessions:trainingDays, tonnage:totalTonnage, best1rm, baseIndex, anomaly, formula:RANK_FORMULA_TEXT, daysInactive, lightSessions, cv };
 }
+function rankForMuscle(id) { return getMuscleAudit(id).rankIndex; }
 function rankForXp(xp){let i=0;for(let n=0;n<RANKS.length;n++)if(xp>=RANKS[n].min)i=n;return i;}
 function rankProgress(xp){const i=rankForXp(xp);return i===6?{index:i,percent:100,next:null,remaining:0}:{index:i,percent:Math.min(100,(xp-RANKS[i].min)/(RANKS[i+1].min-RANKS[i].min)*100),next:RANKS[i+1].min,remaining:RANKS[i+1].min-xp};}
-function muscleProgress(id){const sets=state.sets.filter(x=>x.muscleId===id);let best=0,thresholds=RATIO_BASE;sets.forEach(x=>{const iso=(muscleById(id).exercises.find(e=>e.name===x.exercise)?.type||'base')==='iso',t=iso?RATIO_ISO:RATIO_BASE,r=(x.oneRM||x.weight*(1+x.reps/30))/bodyWeightForRanks();if(r>=best){best=r;thresholds=t;}});const index=rankForMuscle(id);if(index===6)return {index,percent:100,remaining:0};const lo=thresholds[index],hi=thresholds[index+1];return {index,percent:Math.max(0,Math.min(100,(best-lo)/(hi-lo)*100)),remaining:Math.max(0,hi-best)};}
+function muscleProgress(id){
+ const audit=getMuscleAudit(id), index=audit.rankIndex;
+ if(index===6)return {index,percent:100,remaining:0};
+ const low=RANKS[index].min, high=RANKS[index+1].min;
+ return {index,percent:Math.max(0,Math.min(99,audit.effectiveXP>=high?99:(audit.effectiveXP-low)/(high-low)*100)),remaining:Math.max(0,high-audit.effectiveXP)};
+}
 function overallStats() {
-  const indices = MUSCLES.map(m => rankForMuscle(m.id));
-  const average = indices.reduce((sum, value) => sum + value, 0) / indices.length;
-  const roundedRank = Math.floor(average);
+  const audits = MUSCLES.map(m => getMuscleAudit(m.id));
   const totalXp = MUSCLES.reduce((sum, m) => sum + muscleStats(m.id).xp, 0);
+  const effectiveXp = audits.reduce((sum, audit) => sum + audit.effectiveXP, 0) / audits.length;
+  const rankIndex = rankForXp(effectiveXp);
+  const average = rankIndex === 6 ? 6 : rankIndex + Math.max(0, Math.min(.99, (effectiveXp - RANKS[rankIndex].min) / (RANKS[rankIndex+1].min - RANKS[rankIndex].min)));
   const totalTonnage = state.sets.reduce((sum, set) => sum + set.tonnage, 0);
-  return { average, rankIndex: roundedRank, totalXp, totalTonnage, sets: state.sets.length };
+  const activeAudits = audits.filter(x => x.sessions > 0);
+  const auditPool = activeAudits.length ? activeAudits : audits;
+  const audit = { uncertainty:auditPool.reduce((sum,x)=>sum+x.uncertainty,0)/auditPool.length, penalty:auditPool.reduce((sum,x)=>sum+x.penalty,0)/auditPool.length, sessions:Math.max(0,...auditPool.map(x=>x.sessions)), confirmationSessions:Math.min(...auditPool.map(x=>x.confirmationSessions)), reason:auditPool.some(x=>x.daysInactive>45)?'Есть мышечные группы с длительным простоем':auditPool.some(x=>x.anomaly)?'Обнаружен неподтверждённый выброс 1RM':'Проверка стабильности пройдена' };
+  return { average, rankIndex, totalXp, effectiveXp, totalTonnage, sets: state.sets.length, audit };
 }
 function fmt(value) { return numberFormat.format(value); }
 function rankFillFor(muscleId) {
@@ -187,7 +341,7 @@ function renderMuscleList() {
     const rank = RANKS[progress.index];
     return `<button class="muscle-row ${selectedMuscleId === muscle.id ? 'active' : ''}" data-muscle-open="${muscle.id}" aria-label="Открыть ${muscle.name}, ранг ${rank.name}">
       <i class="muscle-color" style="background:${rank.color};color:${rank.color};box-shadow:0 0 9px ${rank.glow}"></i>
-      <span class="muscle-row-main"><span class="muscle-row-top"><span class="muscle-name">${muscle.name}</span><span class="muscle-rank">${rank.name}</span></span><span class="mini-track"><span style="width:${progress.percent}%;background:${rank.color}"></span></span></span>
+      <span class="muscle-row-main"><span class="muscle-row-top"><span class="muscle-name">${muscle.name}</span><span class="muscle-rank">${rank.name}</span></span><span class="mini-track"><span style="--rank-progress:${Math.max(0, Math.min(1, progress.percent / 100))};background:${rank.color}"></span></span></span>
       <span class="muscle-row-xp">${fmt(stats.xp)} XP</span>
     </button>`;
   }).join('');
@@ -206,8 +360,15 @@ function renderOverall() {
   $('#rankMedal').textContent = String(stats.rankIndex + 1).padStart(2, '0');
   $('#rankMedal').style.color = rank.color;
   $('#rankMedal').style.borderColor = `${rank.color}66`;
-  $('#overallProgressFill').style.width = `${(stats.average / 6) * 100}%`;
+  $('#overallProgressFill').style.width = '100%';
+  $('#overallProgressFill').style.transformOrigin = 'left center';
+  $('#overallProgressFill').style.transform = `scaleX(${Math.max(0, Math.min(1, stats.average / 6))})`;
   $('#overallProgressFill').style.background = rank.color;
+  const nextRank = RANKS[Math.min(RANKS.length - 1, stats.rankIndex + 1)];
+  const rankAudit = $('#rankAuditSummary');
+  if (rankAudit) rankAudit.innerHTML = `<div><span>Анализ</span><strong>${stats.sets} подходов · ${stats.audit.sessions} тренировочных дней</strong></div><div><span>Погрешность / штрафы</span><strong>±${Math.round(stats.audit.uncertainty*100)}% · −${Math.round(stats.audit.penalty)}%</strong></div><div><span>До следующего ранга</span><strong>${stats.rankIndex===6?'Максимальный ранг':`${fmt(Math.max(0,nextRank.min-stats.effectiveXp))} эффективных XP до ${nextRank.name}`}</strong></div><p class="rank-audit-reason">${escapeHtml(stats.audit.reason)}</p>`;
+  const formula = $('#rankFormulaDetails');
+  if (formula) formula.innerHTML = `<p>${escapeHtml(RANK_FORMULA_TEXT)}</p><p>Профиль: ${escapeHtml(state.profile.name || 'без имени')}, возраст ${state.profile.age ?? 'не указан'}, масса для расчёта ${fmt(bodyWeightForRanks())} кг. Сырой XP подходов: ${fmt(stats.totalXp)} · Средний эффективный индекс мышц: ${fmt(stats.effectiveXp)} · Порог текущего ранга: ${fmt(RANKS[stats.rankIndex].min)}. Учёт сброса: ${state.returnedAfterReset ? 'да' : state.deletedOnce ? 'удаления записей' : 'нет'}.</p>`;
   $('#profileXp').textContent = fmt(stats.totalXp);
   $('#profileSets').textContent = String(stats.sets);
   $('#profileTonnage').textContent = `${fmt(stats.totalTonnage)} кг`;
@@ -280,8 +441,13 @@ function renderSheet(id) {
   $('#sheetRank').style.color = rank.color;
   $('#sheetXp').textContent = `${fmt(stats.xp)} XP`;
   $('#sheetNext').textContent = progress.index===6 ? 'Максимальный ранг' : `До ${RANKS[progress.index + 1].name}: ${(progress.remaining*100).toFixed(0)} п.п. коэффициента`; 
-  $('#sheetProgressFill').style.width = `${progress.percent}%`;
+  $('#sheetProgressFill').style.width = '100%';
+  $('#sheetProgressFill').style.transformOrigin = 'left center';
+  $('#sheetProgressFill').style.transform = `scaleX(${Math.max(0, Math.min(1, progress.percent / 100))})`;
   $('#sheetProgressFill').style.background = rank.color;
+  const audit = getMuscleAudit(id);
+  const auditNode = $('#sheetRankAudit');
+  if (auditNode) auditNode.innerHTML = `<strong>Анализ:</strong> ${audit.sessions} тренировочных дней · 1RM ${fmt(audit.best1rm)} кг<br><strong>Погрешность / штрафы:</strong> ±${Math.round(audit.uncertainty*100)}% / −${audit.penalty}%<br><strong>До следующего ранга:</strong> ${audit.rankIndex===6?'Максимум':`${fmt(audit.remaining ?? Math.max(0,RANKS[audit.rankIndex+1].min-audit.effectiveXP))} эффективных XP`}<br><small>${escapeHtml(audit.reason)}</small>`;
   $('#sheetProgressFill').parentElement.style.setProperty('--rank-color', rank.color);
   $('#sheetProgressLabel').textContent = `${Math.round(progress.percent)}%`;
   $('#sheetTonnage').textContent = `Тоннаж: ${fmt(stats.tonnage)} кг · 1RM: ${fmt(stats.best1rm)} кг`;
@@ -300,7 +466,7 @@ function currentExercise() {
   return muscle.exercises[Number($('#exerciseSelect').value)] || muscle.exercises[0];
 }
 function getFormValues() {
-  const weight = Number($('#weightInput').value);
+  const weight = normalizeQuarterWeight($('#weightInput').value);
   const reps = Number($('#repsInput').value);
   const exercise = currentExercise();
   if (!exercise || !Number.isFinite(weight) || !Number.isFinite(reps)) return null;
@@ -316,16 +482,19 @@ function updateXpPreview() {
 function saveSet(event) {
   event.preventDefault();
   if (!selectedMuscleId) return;
-  const weight = Number($('#weightInput').value);
+  const weight = normalizeQuarterWeight($('#weightInput').value);
   const reps = Number($('#repsInput').value);
   if (!Number.isFinite(weight) || weight <= 0 || weight > 1000) { showToast('Введи вес от 0,1 до 1000 кг'); $('#weightInput').focus(); return; }
   if (!Number.isInteger(reps) || reps < 1 || reps > 100) { showToast('Повторения: целое число от 1 до 100'); $('#repsInput').focus(); return; }
   const exercise = currentExercise();
   if (!exercise) return;
-  const beforeXp = muscleStats(selectedMuscleId).xp;
   const oldRank = rankForMuscle(selectedMuscleId);
   const xp = Math.round(weight * reps * exercise.coefficient);
   const oneRM = weight * (1 + reps / 30);
+  const previousBest1RM = Math.max(0, ...state.sets
+    .filter(item => item.muscleId === selectedMuscleId && item.exercise === exercise.name)
+    .map(item => Number(item.oneRM) || 0));
+  const isPersonalRecord = oneRM > previousBest1RM + 0.01;
   const set = {
     id: makeId(), muscleId: selectedMuscleId, exercise: exercise.name,
     weight, reps, coefficient: exercise.coefficient, xp, oneRM,
@@ -334,7 +503,8 @@ function saveSet(event) {
   state.sets.push(set);
   if (!persist()) { state.sets.pop(); return; }
   const newRank = rankForMuscle(selectedMuscleId);
-  checkAchievements({notify:true});
+  const unlockedAchievement = checkAchievements({notify:true});
+  if (!unlockedAchievement) playSound(isPersonalRecord ? 'record' : 'set');
   renderAll();
   if (newRank > oldRank) {
     $('#rankupMuscle').textContent = muscleById(selectedMuscleId).name;
@@ -495,6 +665,8 @@ function resetRuntimeUi() {
   $('#dataFeedback').textContent = '';
 
   // Replace the whole in-memory model, not just its persistent copy.
+  stopRestTimer({ resetDisplay: true });
+  soundSettings = defaultSoundSettings();
   state = emptyState();
   renderAll();
   switchMapSide('front');
@@ -502,6 +674,7 @@ function resetRuntimeUi() {
 }
 async function performFullReset() {
   if (resetInProgress) return;
+  playSound('reset');
   resetInProgress = true;
   const confirmButton = $('#resetConfirm');
   confirmButton.disabled = true;
@@ -549,7 +722,7 @@ async function performFullReset() {
 
   showToast(pwaFailed ? 'Данные удалены; кэш PWA очистился не полностью' : 'Все данные IRON RANK удалены');
   // The immediate render is already clean; reload after the toast so the app boots
-  // without the old controller and registers a fresh v2.1 service worker.
+  // without the old controller and registers a fresh v2.3 service worker.
   window.setTimeout(() => window.location.reload(), 2750);
 }
 
@@ -760,7 +933,13 @@ function checkAchievements({notify = true} = {}) {
     try { localStorage.removeItem(RETURN_AFTER_RESET_KEY); } catch (error) { console.warn('Не удалось очистить маркер возвращения:', error); }
   }
   persist();
-  if (notify) newlyUnlocked.forEach(a => showToast(`🏆 Ачивка получена: ${a.name}`));
+  if (notify) {
+    const rarityOrder = { common: 1, uncommon: 2, rare: 3, epic: 4, secret: 5 };
+    const strongest = newlyUnlocked.reduce((best, item) =>
+      (rarityOrder[item.rarity] || 0) > (rarityOrder[best?.rarity] || 0) ? item : best, null);
+    playAchievementSound(strongest?.rarity || 'common');
+    newlyUnlocked.forEach(a => showToast(`🏆 Ачивка получена: ${a.name}`));
+  }
   return true;
 }
 function renderAchievements() {
@@ -790,7 +969,7 @@ function renderExtras() {
   const trainingDays = new Set(workoutDays());
   const days = Array.from({length:35},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(34-i));const k=dayKey(d);const done=trainingDays.has(k);return `<i class="heat-day ${done?'done':''}" title="${k}">${done?'🔥':''}</i>`}).join('');
   $('#workoutCalendar').innerHTML = days;
-  $('#bodyWeight').value = state.profile.currentWeight == null ? '' : state.profile.currentWeight;
+  $('#bodyWeight').value = state.profile.currentWeight == null ? '' : Number(state.profile.currentWeight).toFixed(2);
   $('#athleteName').value = state.profile.name || '';
   $('#athleteAge').value = state.profile.age == null ? '' : state.profile.age;
   renderAthletePass();
@@ -798,6 +977,7 @@ function renderExtras() {
   $('#creatineDose').value = state.creatine.dose;
   $('#creatineTime').value = state.creatine.reminder;
   $('#creatineEnabled').checked = !!state.creatine.enabled;
+  renderSoundSettings();
   const today=dayKey(),taken=state.creatine.days.includes(today);
   $('#creatineToday').textContent=taken?'✓ Выпито сегодня':`Выпил ${state.creatine.dose}г сегодня`;
   $('#creatineToday').classList.toggle('done',taken);
@@ -850,6 +1030,192 @@ function deleteSet(id) {
   undoDeleteTimer = setTimeout(() => { undoToast.hidden = true; }, 4000);
 }
 function maybeCreatineReminder(){if(!state.creatine.enabled||state.creatine.days.includes(dayKey()))return;const now=new Date(),[h,m]=state.creatine.reminder.split(':').map(Number);if(now.getHours()*60+now.getMinutes()<h*60+m)return;$('#creatineReminder').hidden=false;if('Notification'in window&&Notification.permission==='granted'&&!sessionStorage.getItem('creatineNotice')){new Notification('IRON RANK',{body:'Пора закинуть креатин!'});sessionStorage.setItem('creatineNotice','1');}}
+// Web Audio effects: AudioContext is created/resumed only after a real user gesture.
+function unlockAudioContext() {
+  try {
+    document.removeEventListener('pointerdown', unlockAudioContext, true);
+    document.removeEventListener('touchstart', unlockAudioContext, true);
+    document.removeEventListener('keydown', unlockAudioContext, true);
+    if (!audioContext) {
+      const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextConstructor) return;
+      audioContext = new AudioContextConstructor();
+    }
+    if (audioContext.state === 'suspended') {
+      const resumeResult = audioContext.resume();
+      if (resumeResult && typeof resumeResult.catch === 'function') resumeResult.catch(() => {});
+    }
+  } catch (error) {
+    console.warn('Web Audio недоступен:', error);
+  }
+}
+document.addEventListener('pointerdown', unlockAudioContext, { once: true, capture: true });
+document.addEventListener('touchstart', unlockAudioContext, { once: true, capture: true, passive: true });
+document.addEventListener('keydown', unlockAudioContext, { once: true, capture: true });
+
+function scheduleAudioTone(context, output, settings) {
+  const startAt = context.currentTime + (settings.delay || 0);
+  const duration = Math.max(0.06, settings.duration || 0.22);
+  const attack = Math.min(duration * 0.45, settings.attack || 0.012);
+  const oscillator = context.createOscillator();
+  const filter = context.createBiquadFilter();
+  const envelope = context.createGain();
+  oscillator.type = settings.type || 'sine';
+  oscillator.frequency.setValueAtTime(Math.max(20, settings.frequency), startAt);
+  if (settings.endFrequency && settings.endFrequency > 0) {
+    oscillator.frequency.exponentialRampToValueAtTime(settings.endFrequency, startAt + duration);
+  }
+  if (settings.detune) oscillator.detune.setValueAtTime(settings.detune, startAt);
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(settings.cutoff || 2400, startAt);
+  filter.Q.setValueAtTime(settings.q || 0.65, startAt);
+  envelope.gain.setValueAtTime(0.0001, startAt);
+  envelope.gain.exponentialRampToValueAtTime(Math.max(0.0002, settings.peak || 0.04), startAt + attack);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+  oscillator.connect(filter);
+  filter.connect(envelope);
+  envelope.connect(output);
+  oscillator.onended = () => {
+    try { oscillator.disconnect(); filter.disconnect(); envelope.disconnect(); } catch (_) {}
+  };
+  oscillator.start(startAt);
+  oscillator.stop(startAt + duration + 0.025);
+  return startAt + duration + 0.04;
+}
+function playSound(kind, options = {}) {
+  try {
+    if ((!soundSettings.enabled && !options.force) || soundSettings.volume <= 0) return;
+    if (!audioContext) return; // A user gesture must unlock audio before any sound can play.
+    const context = audioContext;
+    const play = () => {
+      try {
+        if (context.state !== 'running') return;
+        const output = context.createGain();
+        output.gain.setValueAtTime(Math.min(1, Math.max(0, soundSettings.volume)) * 0.82, context.currentTime);
+        output.connect(context.destination);
+        let voices = [];
+        switch (kind) {
+          case 'achievement': {
+            const rarity = options.rarity || 'common';
+            const palette = {
+              common:   [{frequency:523.25,delay:0,peak:.075,duration:.25},{frequency:659.25,delay:.035,peak:.06,duration:.29},{frequency:783.99,delay:.07,peak:.045,duration:.32}],
+              uncommon: [{frequency:493.88,delay:0,peak:.078,duration:.3},{frequency:587.33,delay:.035,peak:.068,duration:.34},{frequency:739.99,delay:.07,peak:.052,duration:.38}],
+              rare:     [{frequency:392,delay:0,peak:.105,duration:.43,type:'triangle',cutoff:1800},{frequency:493.88,delay:.035,peak:.085,duration:.48},{frequency:587.33,delay:.07,peak:.075,duration:.52,type:'triangle',cutoff:1900},{frequency:783.99,delay:.12,peak:.045,duration:.55}],
+              epic:     [{frequency:293.66,delay:0,peak:.12,duration:.58,type:'triangle',cutoff:1550},{frequency:369.99,delay:.04,peak:.105,duration:.62},{frequency:440,delay:.085,peak:.085,duration:.66,type:'triangle',cutoff:1750},{frequency:587.33,delay:.13,peak:.07,duration:.72},{frequency:739.99,delay:.19,peak:.035,duration:.68}],
+              secret:   [{frequency:311.13,delay:0,peak:.075,duration:.8,type:'triangle',cutoff:1350},{frequency:466.16,delay:.045,peak:.064,duration:.9,type:'sine',cutoff:1800},{frequency:622.25,delay:.09,peak:.052,duration:.88,type:'triangle',cutoff:2100},{frequency:932.33,delay:.15,peak:.026,duration:.95,type:'sine',cutoff:2600},{frequency:1244.5,delay:.19,peak:.015,duration:.72,type:'sine',cutoff:3000}]
+            };
+            voices = palette[rarity] || palette.common;
+            break;
+          }
+          case 'set':
+            voices = [
+              {frequency:118,endFrequency:66,peak:.14,duration:.16,type:'sine',cutoff:500,attack:.004},
+              {frequency:205,endFrequency:115,delay:.008,peak:.045,duration:.095,type:'triangle',cutoff:650,attack:.003}
+            ];
+            break;
+          case 'record':
+            voices = [
+              {frequency:104,endFrequency:58,peak:.16,duration:.19,type:'sine',cutoff:430,attack:.003},
+              {frequency:260,endFrequency:175,delay:.012,peak:.07,duration:.13,type:'triangle',cutoff:900,attack:.003},
+              {frequency:520,endFrequency:390,delay:.04,peak:.018,duration:.12,type:'sine',cutoff:1500}
+            ];
+            break;
+          case 'timerStart':
+            voices = [{frequency:587.33,peak:.035,duration:.16,delay:0},{frequency:783.99,peak:.032,duration:.2,delay:.1}];
+            break;
+          case 'timerComplete':
+            voices = [{frequency:659.25,peak:.038,duration:.22,delay:0},{frequency:880,peak:.034,duration:.28,delay:.12}];
+            break;
+          case 'tap':
+            voices = [{frequency:720,endFrequency:560,peak:.025,duration:.075,type:'sine',cutoff:1700,attack:.004}];
+            break;
+          case 'reset':
+            voices = [
+              {frequency:112,endFrequency:43,peak:.13,duration:.72,type:'sine',cutoff:330,attack:.018},
+              {frequency:76,endFrequency:38,delay:.035,peak:.055,duration:.62,type:'triangle',cutoff:260,attack:.02}
+            ];
+            break;
+          case 'test':
+            voices = [{frequency:440,peak:.055,duration:.22},{frequency:554.37,delay:.055,peak:.047,duration:.25},{frequency:659.25,delay:.11,peak:.04,duration:.3}];
+            break;
+          default:
+            output.disconnect();
+            return;
+        }
+        let finalTime = context.currentTime;
+        voices.forEach(voice => { finalTime = Math.max(finalTime, scheduleAudioTone(context, output, voice)); });
+        const disconnectDelay = Math.max(100, (finalTime - context.currentTime) * 1000 + 100);
+        window.setTimeout(() => { try { output.disconnect(); } catch (_) {} }, disconnectDelay);
+      } catch (error) {
+        console.warn('Не удалось воспроизвести звуковой эффект:', error);
+      }
+    };
+    if (context.state === 'running') play();
+    else {
+      const resumeResult = context.resume();
+      if (resumeResult && typeof resumeResult.then === 'function') resumeResult.then(play).catch(() => {});
+    }
+  } catch (error) {
+    console.warn('Звуковой эффект пропущен:', error);
+  }
+}
+function playAchievementSound(rarity) {
+  const now = Date.now();
+  if (now - lastAchievementSoundAt < 900) return;
+  lastAchievementSoundAt = now;
+  playSound('achievement', { rarity });
+}
+
+// Compact rest timer is local UI state and does not modify workout history.
+function formatRestTime(seconds) {
+  const safe = Math.max(0, Math.ceil(seconds));
+  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+}
+function updateRestTimerDisplay() {
+  const display = $('#restTimerDisplay');
+  if (!display) return;
+  if (!restTimerEndsAt) {
+    display.textContent = formatRestTime(Number($('#restDuration')?.value) || 90);
+    display.classList.remove('is-running');
+    return;
+  }
+  const remaining = Math.max(0, (restTimerEndsAt - Date.now()) / 1000);
+  display.textContent = formatRestTime(remaining);
+  display.classList.add('is-running');
+}
+function stopRestTimer({ finished = false, resetDisplay = true } = {}) {
+  if (restTimerInterval) window.clearInterval(restTimerInterval);
+  restTimerInterval = null;
+  restTimerEndsAt = 0;
+  const startButton = $('#restTimerStart');
+  if (startButton) startButton.textContent = 'Старт отдыха';
+  const display = $('#restTimerDisplay');
+  if (finished && display) {
+    display.textContent = '00:00';
+    display.classList.remove('is-running');
+  } else if (resetDisplay) {
+    updateRestTimerDisplay();
+  }
+}
+function startRestTimer() {
+  const duration = Math.max(10, Math.min(900, Number($('#restDuration')?.value) || 90));
+  if (restTimerInterval) window.clearInterval(restTimerInterval);
+  restTimerEndsAt = Date.now() + duration * 1000;
+  const startButton = $('#restTimerStart');
+  if (startButton) startButton.textContent = 'Перезапустить';
+  playSound('timerStart');
+  updateRestTimerDisplay();
+  restTimerInterval = window.setInterval(() => {
+    const remaining = restTimerEndsAt - Date.now();
+    updateRestTimerDisplay();
+    if (remaining <= 0) {
+      stopRestTimer({ finished: true });
+      playSound('timerComplete');
+      showToast('Отдых завершён');
+    }
+  }, 250);
+}
+
 // UI events
 $$('.nav-item').forEach(button => button.addEventListener('click', () => switchTab(button.dataset.tab)));
 $('#quickProfile').addEventListener('click', () => switchTab('profile'));
@@ -873,6 +1239,8 @@ $('#muscleList').addEventListener('click', event => {
 $('#closeSheet').addEventListener('click', closeSheet);
 $('#sheetBackdrop').addEventListener('click', closeSheet);
 $('#setForm').addEventListener('submit', saveSet);
+setupQuarterWeightInput($('#weightInput'));
+setupQuarterWeightInput($('#bodyWeight'));
 ['input', 'change'].forEach(eventName => {
   $('#weightInput').addEventListener(eventName, updateXpPreview);
   $('#repsInput').addEventListener(eventName, updateXpPreview);
@@ -889,42 +1257,58 @@ $('#exportData').addEventListener('click', exportData);
 $('#historyList').addEventListener('click',e=>{const b=e.target.closest('[data-delete]');if(b)deleteSet(b.dataset.delete);});$('#muscleSetHistory').addEventListener('click',e=>{const b=e.target.closest('[data-delete]');if(b)deleteSet(b.dataset.delete);});
 $('#athleteName').addEventListener('change', e => {
   state.profile.name = String(e.target.value || '').trim().slice(0,40);
-  persist(); renderAthletePass();
+  if (persist()) playSound('tap');
+  renderAthletePass();
 });
 $('#athleteAge').addEventListener('change', e => {
   const age = Number(e.target.value);
   state.profile.age = Number.isInteger(age) && age > 0 && age <= 120 ? age : null;
-  persist(); renderAthletePass();
+  if (persist()) playSound('tap');
+  renderAthletePass();
 });
 $('#bodyWeight').addEventListener('change', e => {
-  const value = Number(e.target.value);
+  const value = normalizeQuarterWeight(e.target.value);
   if (e.target.value.trim() === '' || !Number.isFinite(value) || value <= 0) {
     state.profile.currentWeight = null;
     state.profile.bodyWeight = 80;
   } else {
-    const rounded = Math.round(value * 10) / 10;
+    const rounded = value;
     state.profile.currentWeight = rounded;
     state.profile.bodyWeight = rounded;
     const history = state.profile.weightHistory || (state.profile.weightHistory = []);
     if (history.length === 0 || history[history.length-1].value !== rounded) history.push({date:new Date().toISOString(),value:rounded});
   }
-  persist(); checkAchievements({notify:true}); renderAll();
+  const saved = persist();
+  const unlockedAchievement = saved ? checkAchievements({notify:true}) : false;
+  renderAll();
+  if (saved && !unlockedAchievement) playSound('tap');
 });
 $('#exerciseSearch').addEventListener('input',renderExerciseOptions);
 $('#exerciseFilter').addEventListener('change',renderExerciseOptions);
 $('#achievementFilter').addEventListener('change', renderAchievements);
 $('#checkComebackAchievement').addEventListener('click', () => {
   const before = new Set(state.achievements || []);
-  const unlocked = checkAchievements({ notify: true });
+  checkAchievements({ notify: true });
+  const after = new Set(state.achievements || []);
   renderAchievements();
-  if (!unlocked || before.has('everything_will_work_out')) showToast(`Проверка выполнена: нужно возвращение после сброса или ${RETURN_ACHIEVEMENT_WORKOUTS} тренировок.`);
+  if (!before.has('everything_will_work_out') && !after.has('everything_will_work_out'))
+    showToast(`Проверка выполнена: нужно возвращение после сброса или ${RETURN_ACHIEVEMENT_WORKOUTS} тренировок.`);
 });
 $('#markCardio').addEventListener('click', () => {
   const today = dayKey();
   if (!state.cardioSessions.some(x => dayKey(new Date(x.date)) === today)) state.cardioSessions.push({id:makeId(),date:new Date().toISOString(),note:'Кардио'});
   persist(); checkAchievements({notify:true}); renderAll(); showToast('Кардио-сессия отмечена');
 });
-$('#creatineToday').addEventListener('click',()=>{const k=dayKey();if(!state.creatine.days.includes(k))state.creatine.days.push(k);persist();checkAchievements();renderAll();showToast('💧 Креатин отмечен!');});$('#creatineDose').addEventListener('change',e=>{state.creatine.dose=Math.max(.1,Number(e.target.value)||5);persist();renderAll();});$('#creatineTime').addEventListener('change',e=>{state.creatine.reminder=e.target.value;persist();});$('#creatineEnabled').addEventListener('change',async e=>{state.creatine.enabled=e.target.checked;persist();if(e.target.checked&&'Notification'in window&&Notification.permission==='default')await Notification.requestPermission();maybeCreatineReminder();});$('#healthConnect').addEventListener('click',()=>showToast('Samsung Health: потребуется Android Health Connect + Capacitor Bridge.'));$('#shareWorkout').addEventListener('click',()=>{const text=state.sets.slice(-30).map(x=>`${muscleById(x.muscleId).name}: ${x.exercise} — ${x.weight}×${x.reps} (1RM ${fmt(x.oneRM||0)} кг)`).join('\n');navigator.clipboard?.writeText(text).then(()=>showToast('Тренировка скопирована')).catch(()=>showToast('Не удалось скопировать'));});
+$('#creatineToday').addEventListener('click',()=>{
+  const k=dayKey();
+  const isNewMark = !state.creatine.days.includes(k);
+  if (isNewMark) state.creatine.days.push(k);
+  const saved = persist();
+  const unlockedAchievement = saved ? checkAchievements({notify:true}) : false;
+  renderAll();
+  if (saved && isNewMark && !unlockedAchievement) playSound('tap');
+  showToast(saved ? '💧 Креатин отмечен!' : 'Не удалось сохранить отметку');
+});$('#creatineDose').addEventListener('change',e=>{state.creatine.dose=Math.max(.1,Number(e.target.value)||5);persist();renderAll();});$('#creatineTime').addEventListener('change',e=>{state.creatine.reminder=e.target.value;persist();});$('#creatineEnabled').addEventListener('change',async e=>{state.creatine.enabled=e.target.checked;persist();if(e.target.checked&&'Notification'in window&&Notification.permission==='default')await Notification.requestPermission();maybeCreatineReminder();});$('#healthConnect').addEventListener('click',()=>showToast('Samsung Health: потребуется Android Health Connect + Capacitor Bridge.'));$('#shareWorkout').addEventListener('click',()=>{const text=state.sets.slice(-30).map(x=>`${muscleById(x.muscleId).name}: ${x.exercise} — ${x.weight}×${x.reps} (1RM ${fmt(x.oneRM||0)} кг)`).join('\n');navigator.clipboard?.writeText(text).then(()=>showToast('Тренировка скопирована')).catch(()=>showToast('Не удалось скопировать'));});
 $('#fullResetStart').addEventListener('click', openFullResetModal);
 $('#resetProceed').addEventListener('click', () => {
   $('#resetStepOne').hidden = true;
@@ -946,6 +1330,21 @@ $('#importFile').addEventListener('change', event => {
   importData(event.target.files && event.target.files[0]);
   event.target.value = '';
 });
+$('#soundEnabled').addEventListener('change', event => {
+  soundSettings.enabled = !!event.target.checked;
+  persistSoundSettings();
+});
+$('#soundVolume').addEventListener('input', event => {
+  const value = Number(event.target.value);
+  soundSettings.volume = Number.isFinite(value) ? Math.min(1, Math.max(0, value / 100)) : 0.38;
+  $('#soundVolumeValue').textContent = `${Math.round(soundSettings.volume * 100)}%`;
+  persistSoundSettings();
+});
+$('#testSound').addEventListener('click', () => playSound('test', { force: true }));
+$('#restTimerStart').addEventListener('click', startRestTimer);
+$('#restTimerStop').addEventListener('click', () => stopRestTimer());
+$('#restDuration').addEventListener('change', () => { if (!restTimerInterval) updateRestTimerDisplay(); });
+
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (!$('#fullResetModal').hidden) closeFullResetModal();
@@ -957,6 +1356,7 @@ document.addEventListener('keydown', event => {
 renderAll();
 checkAchievements({notify:false});
 renderAll();
+updateRestTimerDisplay();
 maybeCreatineReminder();
 switchMapSide(activeMapSide);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

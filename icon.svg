@@ -1,5 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0B0D12"/>
-  <path d="M112 350V162h66v188zm106 0V104h66v246zm106 0V132h66v218z" fill="#A3FF12"/>
-  <path d="M94 385h324" stroke="#344253" stroke-width="18" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c2736"/>
+      <stop offset="1" stop-color="#090d14"/>
+    </linearGradient>
+    <linearGradient id="lime" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d4ff83"/>
+      <stop offset="1" stop-color="#8de000"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#bg)" stroke="#ffffff" stroke-opacity=".14" stroke-width="4"/>
+  <g fill="url(#lime)" transform="skewX(-11) translate(-28 0)">
+    <rect x="150" y="214" width="48" height="144" rx="10"/>
+    <rect x="232" y="138" width="48" height="220" rx="10"/>
+    <rect x="314" y="180" width="48" height="178" rx="10"/>
+  </g>
+  <path d="M124 390h264" fill="none" stroke="#d7ff9a" stroke-opacity=".22" stroke-width="8" stroke-linecap="round"/>
 </svg>
